@@ -1,0 +1,20 @@
+version: "1.0"
+base_score: 50
+min_score: 0
+max_score: 100
+contradiction_cap: 30
+factors:
+  primary_fp_rule_satisfied: 35
+  additional_defense_in_depth_per_control: 5
+  additional_defense_in_depth_max: 10
+  scanner_limitation_applies: 5
+  historical_supports_per_case: 3
+  historical_supports_max: 6
+  partial_fp_rule_satisfied: 10
+  contradiction_penalty: -40
+  historical_contrasts_per_case: -3
+  historical_contrasts_max: -6
+  unverifiable_commit_branch_penalty: -3
+  unknown_runtime_toggle_penalty: -15
+  missing_inventory_penalty: -5
+  unverified_scanner_location_penalty: -10

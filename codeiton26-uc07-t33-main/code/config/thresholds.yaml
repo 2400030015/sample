@@ -1,0 +1,8 @@
+version: "1.0"
+thresholds:
+  fp_min_confidence: 75
+  fp_min_reference: 65
+  valid_max_confidence: 30
+guards:
+  any_contradiction_blocks_fp: true
+  deciding_gap_forces_needs_more_evidence: true

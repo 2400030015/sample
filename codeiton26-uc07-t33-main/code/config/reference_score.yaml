@@ -1,0 +1,16 @@
+version: "1.0"
+max_score: 100
+min_score: 0
+factors:
+  scanner_location_verified: 15
+  entry_point_identified: 15
+  complete_execution_path_traced: 20
+  deciding_control_or_absence_located: 20
+  all_citations_verified: 15
+  wiring_verified: 10
+  historical_comparison_performed: 5
+penalties:
+  unresolved_class_on_deciding_path: -15
+  parse_fallback_per_file: -5
+  llm_claim_rejected_per_claim: -5
+  llm_claim_rejected_max: -15

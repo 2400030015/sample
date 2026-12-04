@@ -1,0 +1,116 @@
+{% extends "base.html" %}
+{% block title %}Upload &amp; Context — TriageLens{% endblock %}
+{% block content %}
+
+<div class="card">
+  <div class="card-title"><span>Ingest Findings (CSV / JSON Dump or Bundled Package)</span></div>
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:18px;">
+    <div>
+      <form id="uploadForm" enctype="multipart/form-data">
+        <label style="display:block;font-size:12px;color:var(--muted);margin-bottom:6px;">Upload CSV or JSON Findings Dump</label>
+        <input id="dumpFileInput" type="file" name="file" accept=".csv,.json" style="width:100%;margin-bottom:10px;">
+        <button type="submit" class="btn btn-primary">Upload &amp; Validate</button>
+      </form>
+      <div id="uploadReport" style="margin-top:12px;font-size:13px;"></div>
+    </div>
+    <div>
+      <div style="font-size:12px;color:var(--muted);margin-bottom:6px;">Bundled Datasets &amp; Variants</div>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;">
+        <button class="btn btn-primary" onclick="loadDefaultDataset()">Load Bundled 20 Cases</button>
+        <button class="btn" onclick="loadVariantsDataset()">Load Team Variants (Anti-Hardcoding)</button>
+        <a class="btn" href="/api/datasets/export-sample-dump" download="uc07_20_cases_dump.json">Download 20 Cases as JSON Dump</a>
+      </div>
+      <div style="margin-top:12px;font-size:12px;color:var(--muted);">
+        Available snapshot folders in <code>DATA_DIR</code>: {{ snapshots | length }} folders
+        {% if variant_snapshots %} · Variants: {{ variant_snapshots | length }} folders{% endif %}
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-title"><span>Repository &amp; Snapshot Selector ({{ findings | length }} Loaded)</span></div>
+  <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+    <select id="repoSelector" style="min-width:340px;">
+      {% for f in findings %}
+      <option value="{{ f.finding_id }}">{{ f.finding_id }} — {{ f.repository_name }} ({{ f.source_code_folder }} · CWE-{{ f.primary_cwe }})</option>
+      {% endfor %}
+    </select>
+    <button class="btn btn-primary" onclick="openSelectedRepo()">Open Walkthrough</button>
+    <button class="btn" onclick="analyzeSelectedRepo(this)">Analyze Selected</button>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-title"><span>Application Inventory Context ({{ contexts | length }} Synthetic Entries)</span></div>
+  <div style="overflow-x:auto;">
+    <table>
+      <thead>
+        <tr>
+          <th>App ID</th>
+          <th>Repository</th>
+          <th>Application Name</th>
+          <th>Exposure</th>
+          <th>Hosting Zone</th>
+          <th>Auth Pattern</th>
+          <th>Data Class</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for ctx in contexts %}
+        <tr>
+          <td><code>{{ ctx.application_id }}</code></td>
+          <td><code>{{ ctx.repository_name }}</code></td>
+          <td>{{ ctx.application_name }}</td>
+          <td>{{ ctx.internet_exposure }}</td>
+          <td>{{ ctx.hosting_zone }}</td>
+          <td>{{ ctx.auth_pattern }}</td>
+          <td><span class="chip chip-neutral">{{ ctx.data_classification }}</span></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+document.getElementById("uploadForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const fileInput = document.getElementById("dumpFileInput");
+  if (!fileInput.files.length) { alert("Select a CSV or JSON file first."); return; }
+  const fd = new FormData();
+  fd.append("file", fileInput.files[0]);
+  const r = await fetch("/api/datasets/upload", { method: "POST", body: fd });
+  const data = await r.json();
+  if (!r.ok) {
+    document.getElementById("uploadReport").innerHTML =
+      `<div class="notice-banner" style="margin:0;">Error: ${escapeHtml(data.detail || "Upload failed")}</div>`;
+    return;
+  }
+  const errHtml = (data.errors && data.errors.length)
+    ? `<br>Errors: ${escapeHtml(data.errors.join("; "))}`
+    : "";
+  document.getElementById("uploadReport").innerHTML =
+    `<div class="notice-banner" style="margin:0;">Loaded: <strong>${Number(data.loaded)}</strong> · Rejected: <strong>${Number(data.rejected)}</strong> · Deduplicated: <strong>${Number(data.deduplicated)}</strong>` +
+    errHtml +
+    ` <a href="/" style="margin-left:8px;">Go to Dashboard &rarr;</a></div>`;
+});
+
+async function loadVariantsDataset() {
+  const r = await fetch("/api/datasets/load-variants", { method: "POST" });
+  if (r.ok) window.location.href = "/";
+  else alert("Failed to load variant cases");
+}
+
+function openSelectedRepo() {
+  const sel = document.getElementById("repoSelector");
+  if (sel && sel.value) window.location.href = `/findings/${encodeURIComponent(sel.value)}`;
+}
+
+async function analyzeSelectedRepo(btn) {
+  const sel = document.getElementById("repoSelector");
+  if (sel && sel.value) await analyzeOne(sel.value, btn);
+}
+</script>
+
+{% endblock %}

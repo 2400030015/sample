@@ -1,0 +1,19 @@
+{
+  "finding_id": "VAR-DEAD-01",
+  "branch_name": "variants/dead-code",
+  "commit_hash": "0000000000000000000000000000000000000001",
+  "repository_name": "reporting-module",
+  "repo_url": "https://example.invalid/reporting-module.git",
+  "file_name": "LegacyReportRepository.java",
+  "start_line": 15,
+  "end_line": 17,
+  "category_name": "Injection",
+  "primary_cwe": "89",
+  "cwe_name": "SQL Injection",
+  "scanner_confidence": "high",
+  "scanner_rule_id": "CWE-89-SYNTH",
+  "scanner_severity": "HIGH",
+  "scanner_message": "Concatenated SQL in legacySearch method.",
+  "source_code_folder": "03_source_code/VAR-DEAD-01",
+  "title": "Dead code demo variant -> FP"
+}

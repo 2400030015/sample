@@ -1,0 +1,19 @@
+{
+  "finding_id": "VAR-TEST-01",
+  "branch_name": "variants/test-only",
+  "commit_hash": "0000000000000000000000000000000000000002",
+  "repository_name": "warehouse-sync",
+  "repo_url": "https://example.invalid/warehouse-sync.git",
+  "file_name": "src/test/java/com/example/TestAuthFixture.java",
+  "start_line": 4,
+  "end_line": 4,
+  "category_name": "Credentials",
+  "primary_cwe": "798",
+  "cwe_name": "Use of Hard-coded Credentials",
+  "scanner_confidence": "high",
+  "scanner_rule_id": "CWE-798-SYNTH",
+  "scanner_severity": "MEDIUM",
+  "scanner_message": "Hard-coded test password in fixture.",
+  "source_code_folder": "03_source_code/VAR-TEST-01",
+  "title": "Test-only path demo variant -> FP"
+}

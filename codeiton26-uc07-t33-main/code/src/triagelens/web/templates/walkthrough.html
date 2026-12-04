@@ -1,0 +1,401 @@
+{% extends "base.html" %}
+{% block title %}{{ finding.finding_id }} Walkthrough — TriageLens{% endblock %}
+{% block content %}
+
+<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;flex-wrap:wrap;gap:10px;">
+  <div>
+    <a href="/" style="font-size:13px;">&larr; Back to Findings Dashboard</a>
+    <h1 style="margin:4px 0 0;font-size:22px;">{{ finding.finding_id }} — {{ finding.cwe_name }}</h1>
+  </div>
+  <div style="display:flex;gap:8px;align-items:center;" class="no-print">
+    <button class="btn btn-primary" onclick="analyzeOne('{{ finding.finding_id }}', this)">
+      {% if result %}Re-analyze Vulnerability{% else %}Analyze Vulnerability{% endif %}
+    </button>
+    {% if result %}
+    <a class="btn" href="/api/findings/{{ finding.finding_id }}/report.html" target="_blank">Print / HTML Export</a>
+    <a class="btn" href="/api/findings/{{ finding.finding_id }}/report.md" download="{{ finding.finding_id }}-evidence.md">Export .md</a>
+    <a class="btn" href="/api/findings/{{ finding.finding_id }}/report.json" download="{{ finding.finding_id }}-evidence.json">Export .json</a>
+    {% endif %}
+  </div>
+</div>
+
+<!-- 1. Vulnerability Metadata -->
+<div class="card">
+  <div class="card-title">
+    <span>1. Vulnerability Metadata &amp; Scanner Rule</span>
+    <span class="chip chip-neutral">{{ finding.status.value }}</span>
+  </div>
+  <div class="meta-grid">
+    <div class="meta-item"><label>Repository / App ID</label><div>{{ finding.repository_name }} ({{ finding.application_id or 'not provided' }})</div></div>
+    <div class="meta-item"><label>Branch / Commit</label><div>{{ finding.branch_name or 'not provided' }} · <code>{{ finding.commit_hash or 'not provided' }}</code></div></div>
+    <div class="meta-item"><label>Flagged Location</label><div><code>{{ finding.file_name }}</code> (lines {{ finding.start_line }}–{{ finding.end_line }})</div></div>
+    <div class="meta-item"><label>CWE</label><div>CWE-{{ finding.primary_cwe }} — {{ finding.cwe_name }}</div></div>
+    <div class="meta-item"><label>Scanner Rule / Severity</label><div><code>{{ finding.scanner_rule_id }}</code> · {{ finding.scanner_severity }} · confidence: <strong>{{ finding.scanner_confidence }}</strong></div></div>
+    <div class="meta-item"><label>Title / Version / Remediation</label><div>{{ finding.title or 'not provided' }} · v: {{ finding.affected_version or 'not provided' }} · rem: {{ finding.remediation or 'not provided' }}</div></div>
+  </div>
+  <div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border);">
+    <div><strong>Scanner Message:</strong> {{ finding.scanner_message }}</div>
+    {% if rule %}
+    <div style="margin-top:6px;"><strong>CWE Description:</strong> {{ rule.cwe_description }}</div>
+    <div style="margin-top:6px;"><strong>Confidence Level Meaning ({{ finding.scanner_confidence }}):</strong> {{ rule.confidence_levels.get(finding.scanner_confidence, 'not provided') }}</div>
+    <div style="margin-top:6px;"><strong>Rule Known Limitations:</strong>
+      <ul style="margin:4px 0 0 18px;padding:0;color:var(--muted);">
+        {% for lim in rule.known_limitations %}<li>{{ lim }}</li>{% endfor %}
+      </ul>
+    </div>
+    {% endif %}
+  </div>
+</div>
+
+<!-- 2. Application Context -->
+<div class="card">
+  <div class="card-title">
+    <span>2. Application Context (Synthetic Inventory)</span>
+    {% if not app_ctx.found %}<span class="chip chip-nme">Inventory Missing</span>{% else %}<span class="chip chip-neutral">{{ app_ctx.application_id }}</span>{% endif %}
+  </div>
+  {% if app_ctx.found %}
+  <div class="meta-grid">
+    <div class="meta-item"><label>Application Name / Type</label><div>{{ app_ctx.application_name }} ({{ app_ctx.app_type }})</div></div>
+    <div class="meta-item"><label>Internet Exposure</label><div>{{ app_ctx.internet_exposure }}</div></div>
+    <div class="meta-item"><label>Hosting Zone</label><div>{{ app_ctx.hosting_zone }}</div></div>
+    <div class="meta-item"><label>Tech Stack</label><div>{{ app_ctx.tech_stack }}</div></div>
+    <div class="meta-item"><label>Auth Pattern</label><div>{{ app_ctx.auth_pattern }}</div></div>
+    <div class="meta-item"><label>Data Classification</label><div><strong>{{ app_ctx.data_classification }}</strong></div></div>
+    <div class="meta-item"><label>Upstream / Downstream</label><div>Up: {{ app_ctx.upstream_dependencies | join(', ') or 'none' }} · Down: {{ app_ctx.downstream_dependencies | join(', ') or 'none' }}</div></div>
+  </div>
+  {% else %}
+  <div style="color:var(--muted)">No inventory context entry found for repository <code>{{ finding.repository_name }}</code>.</div>
+  {% endif %}
+</div>
+
+<!-- 3 & 4. Scanner Highlighted Code -->
+<div class="card">
+  <div class="card-title">
+    <span>3. Scanner Highlighted Code — <code>{{ finding.file_name }}</code> (lines {{ finding.start_line }}–{{ finding.end_line }})</span>
+    <button class="btn btn-sm btn-primary no-print" onclick="analyzeOne('{{ finding.finding_id }}', this)">Analyze</button>
+  </div>
+  {% if result and not result.scanner_location_verified %}
+  <div class="notice-banner">Warning: Scanner location could not be verified against a matching rule sink.</div>
+  {% endif %}
+  <div class="code-viewer">
+    {% for line in flagged_lines %}
+      {% set ln = loop.index %}
+      <div class="code-line {% if ln >= finding.start_line and ln <= finding.end_line %}hl{% endif %}">
+        <span class="code-ln">{{ ln }}</span><span class="code-src">{{ line }}</span>
+      </div>
+    {% else %}
+      <div style="padding:12px;color:var(--valid-fg)">Source file <code>{{ finding.file_name }}</code> could not be loaded from snapshot.</div>
+    {% endfor %}
+  </div>
+</div>
+
+{% if not result %}
+<div class="card" style="text-align:center;padding:28px;">
+  <p style="color:var(--muted);margin-bottom:12px;">This finding has not been analyzed yet. Click <strong>Analyze Vulnerability</strong> above to run the deterministic AST &amp; rule investigator.</p>
+  <button class="btn btn-primary" onclick="analyzeOne('{{ finding.finding_id }}', this)">Analyze Vulnerability</button>
+</div>
+{% else %}
+
+<!-- 5. Related Files Discovered -->
+<div class="card">
+  <div class="card-title"><span>5. Related Files Discovered ({{ result.related_files | length }})</span></div>
+  {% if result.related_files %}
+  <table>
+    <thead><tr><th>File</th><th>Discovery Reason</th><th>Inspect</th></tr></thead>
+    <tbody>
+      {% for rf in result.related_files %}
+      <tr>
+        <td><code>{{ rf.file }}</code></td>
+        <td>{{ rf.reason }}</td>
+        <td><button class="btn btn-sm" data-finding-id="{{ finding.finding_id }}" data-file="{{ rf.file }}" data-start="1" data-end="1" onclick="openEvidenceFromElem(this)">View File</button></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p style="color:var(--muted)">No additional related files discovered beyond the flagged file.</p>
+  {% endif %}
+  {% if result.distractor_files %}
+  <div style="margin-top:10px;font-size:12px;color:var(--muted);">
+    <strong>Inspected, not on execution path (distractors / context):</strong>
+    {% for df in result.distractor_files %}
+      <a href="javascript:void(0)" data-finding-id="{{ finding.finding_id }}" data-file="{{ df }}" data-start="1" data-end="1" onclick="openEvidenceFromElem(this)"><code>{{ df }}</code></a>{% if not loop.last %}, {% endif %}
+    {% endfor %}
+  </div>
+  {% endif %}
+</div>
+
+<!-- 6. Analysis Output -->
+<div class="card">
+  <div class="card-title">
+    <span>6. Analysis Output</span>
+    <span>
+      {% if result.recommendation.value == 'LIKELY_FALSE_POSITIVE' %}
+        <span class="chip chip-fp">LIKELY_FALSE_POSITIVE (Likely FP)</span>
+      {% elif result.recommendation.value == 'NEEDS_MORE_EVIDENCE' %}
+        <span class="chip chip-nme">NEEDS_MORE_EVIDENCE (Needs Manual Review)</span>
+      {% else %}
+        <span class="chip chip-valid">LIKELY_VALID_DEFECT (Likely Valid)</span>
+      {% endif %}
+      <span class="chip chip-neutral">Confidence: {{ '%.2f'|format(result.confidence) }}</span>
+    </span>
+  </div>
+  <p style="margin-top:0;">{{ result.technical_explanation }}</p>
+  {% if result.llm_narrative %}
+  <div style="padding:10px 12px;background:#0f172a;border:1px solid var(--border);border-radius:6px;margin-top:8px;">
+    <strong style="font-size:12px;color:var(--accent);">Optional LLM Narrative (Verified Claims Only):</strong>
+    <div style="margin-top:4px;">{{ result.llm_narrative }}</div>
+  </div>
+  {% endif %}
+  <div style="font-size:12px;color:var(--muted);margin-top:8px;">
+    <strong>Recommended Next Action:</strong> {{ result.recommended_next_action }}
+    · <code>config_hash={{ result.config_hash }}</code> · <code>result_hash={{ result.result_hash }}</code>
+  </div>
+</div>
+
+<!-- 7. Score Panel -->
+<div class="card">
+  <div class="card-title"><span>7. Scoring Breakdown</span></div>
+  <div class="notice-banner">
+    <strong>Scores are NOT approval.</strong> Thresholds: FP &ge; 75 &amp; Reference &ge; 65 (with zero contradictions) &rarr; LIKELY_FALSE_POSITIVE; FP &le; 30 &rarr; LIKELY_VALID_DEFECT; deciding gap or inconclusive &rarr; NEEDS_MORE_EVIDENCE.
+  </div>
+  <div class="scores-grid">
+    <div>
+      <div style="font-weight:600;margin-bottom:6px;">False Positive Confidence (0–100)</div>
+      <div class="gauge-box">
+        <div class="gauge-num">{{ result.fp_confidence.score }}</div>
+        <div class="gauge-bar-wrap">
+          <div class="gauge-bar" style="width:{{ result.fp_confidence.score }}%;background:{% if result.fp_confidence.score >= 75 %}#10b981{% elif result.fp_confidence.score <= 30 %}#ef4444{% else %}#f59e0b{% endif %}"></div>
+        </div>
+      </div>
+      <table>
+        <thead><tr><th>Factor</th><th>Ev.</th><th>Delta</th><th>Total</th></tr></thead>
+        <tbody>
+          {% for row in result.fp_confidence.breakdown %}
+          <tr>
+            <td>{{ row.factor }}</td>
+            <td>{{ row.evidence | join(', ') or '—' }}</td>
+            <td>{{ '%+d'|format(row.contribution) }}</td>
+            <td><strong>{{ row.running_total }}</strong></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    <div>
+      <div style="font-weight:600;margin-bottom:6px;">Reference Completeness Score (0–100)</div>
+      <div class="gauge-box">
+        <div class="gauge-num">{{ result.reference_score.score }}</div>
+        <div class="gauge-bar-wrap">
+          <div class="gauge-bar" style="width:{{ result.reference_score.score }}%;background:#38bdf8"></div>
+        </div>
+      </div>
+      <table>
+        <thead><tr><th>Factor</th><th>Ev.</th><th>Delta</th><th>Total</th></tr></thead>
+        <tbody>
+          {% for row in result.reference_score.breakdown %}
+          <tr>
+            <td>{{ row.factor }}</td>
+            <td>{{ row.evidence | join(', ') or '—' }}</td>
+            <td>{{ '%+d'|format(row.contribution) }}</td>
+            <td><strong>{{ row.running_total }}</strong></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<!-- 8. Code Evidence Table -->
+<div class="card">
+  <div class="card-title"><span>8. Code Evidence (Click any row to inspect lines)</span></div>
+  <table>
+    <thead>
+      <tr>
+        <th>ID</th>
+        <th>File &amp; Method / Lines</th>
+        <th>Evidence Role</th>
+        <th>Code Construct</th>
+        <th>Relationship To Finding</th>
+        <th>Why It Matters</th>
+        <th>Stance</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for ev in result.evidence %}
+      <tr class="clickable-row" data-finding-id="{{ finding.finding_id }}" data-file="{{ ev.file }}" data-start="{{ ev.lines[0] if ev.lines else 1 }}" data-end="{{ ev.lines[-1] if ev.lines else 1 }}" onclick="openEvidenceFromElem(this)">
+        <td><strong>{{ ev.id }}</strong>{% if ev.verified %}<div style="font-size:10px;color:var(--fp-fg);">VERIFIED</div>{% else %}<div style="font-size:10px;color:var(--valid-fg);">UNVERIFIED</div>{% endif %}</td>
+        <td><code>{{ ev.file }}</code><br><span style="font-size:12px;color:var(--muted)">{{ ev.method or '-' }} : {{ ev.lines[0] if ev.lines else '?' }}-{{ ev.lines[-1] if ev.lines else '?' }}</span></td>
+        <td><span class="chip chip-neutral">{{ ev.role.value }}</span></td>
+        <td><code>{{ ev.construct }}</code></td>
+        <td>{{ ev.relationship }}</td>
+        <td>{{ ev.why_it_matters }}</td>
+        <td>
+          {% if ev.stance.value == 'SUPPORTS_FP' %}<span class="chip chip-fp">SUPPORTS_FP</span>
+          {% elif ev.stance.value == 'CONTRADICTS_FP' %}<span class="chip chip-valid">CONTRADICTS_FP</span>
+          {% elif ev.stance.value == 'NEEDS_EVIDENCE' %}<span class="chip chip-nme">NEEDS_EVIDENCE</span>
+          {% else %}<span class="chip chip-neutral">NEUTRAL</span>{% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<!-- 9. Rule Results -->
+<div class="card">
+  <div class="card-title"><span>9. Rule Evaluation Results</span></div>
+  <table>
+    <thead><tr><th>Rule ID</th><th>Family</th><th>Matched</th><th>Evidence</th><th>Contradicting / Gaps</th><th>Assumptions &amp; Summary</th></tr></thead>
+    <tbody>
+      {% for rr in result.rule_results %}
+      <tr>
+        <td><code>{{ rr.rule_id }}</code></td>
+        <td>{{ rr.family }}</td>
+        <td>
+          {% if rr.matched %}<span class="chip chip-fp">MATCHED</span>
+          {% elif rr.partial %}<span class="chip chip-nme">PARTIAL</span>
+          {% else %}<span class="chip chip-valid">NOT_MATCHED</span>{% endif %}
+        </td>
+        <td>{{ rr.evidence | join(', ') or '—' }}</td>
+        <td>{{ (rr.contradicting + rr.gaps) | join(', ') or '—' }}</td>
+        <td>
+          <div>{{ rr.summary }}</div>
+          {% if rr.assumptions %}<div style="font-size:11px;color:var(--muted);margin-top:3px;">Assumptions: {{ rr.assumptions | join(' ') }}</div>{% endif %}
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="6" style="color:var(--muted)">No rule evaluation entries recorded.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<!-- 10. Execution Path Visualization -->
+<div class="card">
+  <div class="card-title"><span>10. Execution Path Visualization</span></div>
+  {% if result.execution_paths %}
+    {% for path in result.execution_paths %}
+    <div class="path-flow">
+      {% for node in path %}
+        <span class="path-node {% if loop.last %}sink{% endif %}">{{ node }}{% if loop.last %} ⚑{% endif %}</span>
+        {% if not loop.last %}<span class="path-arrow">&rarr;</span>{% endif %}
+      {% endfor %}
+    </div>
+    {% endfor %}
+  {% else %}
+    <div style="color:var(--muted)">No controller/entry-point path traced (e.g., configuration bean or unreachable code).</div>
+  {% endif %}
+</div>
+
+<!-- 11. Historical Context -->
+<div class="card">
+  <div class="card-title"><span>11. Historical Context Comparison (Context Only, Never Copied)</span></div>
+  {% if result.historical_context %}
+  <table>
+    <thead><tr><th>Historical Case</th><th>Similarity</th><th>Past Disposition</th><th>Relevant Pattern</th><th>Relation &amp; Why</th></tr></thead>
+    <tbody>
+      {% for hc in result.historical_context %}
+      <tr>
+        <td><strong>{{ hc.case_id }}</strong></td>
+        <td>{{ hc.similarity }}</td>
+        <td><span class="chip chip-neutral">{{ hc.historical_disposition }}</span></td>
+        <td>{{ hc.relevant_pattern }}</td>
+        <td>
+          {% if hc.relation == 'SUPPORTS' %}<span class="chip chip-fp">SUPPORTS</span>
+          {% elif hc.relation == 'CONTRASTS' %}<span class="chip chip-valid">CONTRASTS</span>
+          {% else %}<span class="chip chip-neutral">NOT_APPLICABLE</span>{% endif %}
+          <div style="margin-top:4px;font-size:12px;">{{ hc.explanation }}</div>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <div style="color:var(--muted)">No relevant historical case found for CWE-{{ finding.primary_cwe }}.</div>
+  {% endif %}
+</div>
+
+<!-- 12. Missing Information -->
+<div class="card">
+  <div class="card-title"><span>12. Missing Information &amp; Evidence Gaps</span></div>
+  <div class="meta-grid">
+    <div class="meta-item"><label>Missing Code</label><div>{{ result.missing_information.code | join('; ') or 'None' }}</div></div>
+    <div class="meta-item"><label>Missing Configuration</label><div>{{ result.missing_information.configuration | join('; ') or 'None' }}</div></div>
+    <div class="meta-item"><label>Missing Dependency</label><div>{{ result.missing_information.dependency | join('; ') or 'None' }}</div></div>
+    <div class="meta-item"><label>Missing Runtime Context</label><div>{{ result.missing_information.runtime_context | join('; ') or 'None' }}</div></div>
+  </div>
+</div>
+
+<!-- 13. Human Review Controls -->
+<div class="card no-print">
+  <div class="card-title">
+    <span>13. Human Review Controls (Mandatory Human Sign-off)</span>
+    {% if decision %}<span class="chip chip-fp">Final Disposition: {{ decision.final_disposition }} (by {{ decision.reviewer }})</span>{% endif %}
+  </div>
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:12px;">
+    <div>
+      <label style="display:block;font-size:12px;color:var(--muted);margin-bottom:4px;">Reviewer Name *</label>
+      <input id="reviewerInput" type="text" placeholder="e.g. Amrutha T." value="{{ decision.reviewer if decision else '' }}" style="width:100%;">
+    </div>
+    <div>
+      <label style="display:block;font-size:12px;color:var(--muted);margin-bottom:4px;">Override Outcome (if overriding)</label>
+      <select id="overrideSelect" style="width:100%;">
+        {% for opt in ['LIKELY_FALSE_POSITIVE', 'NEEDS_MORE_EVIDENCE', 'LIKELY_VALID_DEFECT'] %}
+        <option value="{{ opt }}" {% if decision and decision.final_disposition == opt %}selected{% endif %}>{{ opt }}</option>
+        {% endfor %}
+      </select>
+    </div>
+  </div>
+  <div style="margin-bottom:12px;">
+    <label style="display:block;font-size:12px;color:var(--muted);margin-bottom:4px;">Reviewer Comment (mandatory for Override)</label>
+    <textarea id="commentInput" rows="2" placeholder="Document verification rationale or override justification...">{{ decision.comment if decision else '' }}</textarea>
+  </div>
+  <div style="margin-bottom:12px;">
+    <label style="display:block;font-size:12px;color:var(--muted);margin-bottom:4px;">Editable Explanation (optional)</label>
+    <textarea id="editedExplanationInput" rows="2">{{ decision.edited_explanation if decision and decision.edited_explanation else result.technical_explanation }}</textarea>
+  </div>
+  <div style="display:flex;gap:10px;flex-wrap:wrap;">
+    <button class="btn btn-success" onclick="submitReview('{{ finding.finding_id }}', 'ACCEPT')">Accept Recommendation</button>
+    <button class="btn btn-danger" onclick="submitReview('{{ finding.finding_id }}', 'OVERRIDE')">Override Recommendation</button>
+    <button class="btn btn-warn" onclick="submitReview('{{ finding.finding_id }}', 'ESCALATE')">Needs Further Review</button>
+  </div>
+</div>
+
+<!-- 14. Audit Trail -->
+<div class="card">
+  <div class="card-title"><span>14. Append-Only Audit Trail</span></div>
+  <table>
+    <thead><tr><th>Timestamp (UTC)</th><th>Actor</th><th>Event Type</th><th>Details</th><th>Result Hash</th></tr></thead>
+    <tbody>
+      {% for ev in audit_events %}
+      <tr>
+        <td><code>{{ ev.ts }}</code></td>
+        <td>{{ ev.actor }}</td>
+        <td><span class="chip chip-neutral">{{ ev.event_type }}</span></td>
+        <td><code style="font-size:11px;">{{ ev.details_json }}</code></td>
+        <td><code>{{ ev.result_hash or '—' }}</code></td>
+      </tr>
+      {% else %}
+      <tr><td colspan="5" style="color:var(--muted)">No audit events recorded yet.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+{% endif %}
+
+<!-- Side Drawer for Evidence Code -->
+<div id="codeDrawerBackdrop" class="drawer-backdrop" onclick="if(event.target === this) closeDrawer()">
+  <div class="drawer">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+      <strong id="drawerTitle" style="font-size:15px;">Source Code</strong>
+      <button class="btn btn-sm" onclick="closeDrawer()">Close</button>
+    </div>
+    <div id="drawerCode" class="code-viewer" style="max-height:82vh;"></div>
+  </div>
+</div>
+
+{% endblock %}

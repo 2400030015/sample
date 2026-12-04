@@ -1,0 +1,208 @@
+version: "1.0"
+rules:
+  - id: FPR-DEAD-01
+    family: unreachable_dead_code
+    cwes: ["*"]
+    description: Flagged method has no callers in the repository snapshot and is not an entry point, lifecycle hook, scheduled job, or interface implementation.
+    required_evidence:
+      - zero_callers_in_snapshot
+      - not_entry_point_or_framework_hook
+    disqualifying_evidence:
+      - caller_present_in_snapshot
+      - entry_point_annotation_present
+    assumptions:
+      - Repository snapshot is complete for the component boundary.
+    weight: 35
+
+  - id: FPR-TEST-01
+    family: non_production_test_path
+    cwes: ["*"]
+    description: Flagged code resides exclusively in test sources or test fixtures and is not referenced by production code.
+    required_evidence:
+      - file_in_test_path_or_test_profile
+      - not_referenced_from_production
+    disqualifying_evidence:
+      - referenced_from_production_code
+    assumptions:
+      - Test sources and test profiles are excluded from production artifacts.
+    weight: 35
+
+  - id: FPR-AUTHZ-01
+    family: upstream_authorization
+    cwes: ["862", "285"]
+    description: Authorization or ownership check is enforced on every execution path before the flagged data access sink using an authenticated principal.
+    required_evidence:
+      - every_path_has_authz_before_sink
+      - identity_from_authenticated_principal
+    disqualifying_evidence:
+      - CD-UNGUARDED-PATH
+      - identity_from_request_parameter
+    assumptions:
+      - Spring Security populates the authenticated principal before controller invocation.
+      - Policy/verifier classes enforce checks as implemented in the snapshot.
+    weight: 35
+
+  - id: FPR-AUTHN-01
+    family: upstream_authentication_boundary
+    cwes: ["306"]
+    description: An unconditional authentication filter or SecurityFilterChain covers the flagged endpoint URL pattern.
+    required_evidence:
+      - filter_or_security_chain_covers_endpoint
+      - rejects_unauthenticated_requests
+    disqualifying_evidence:
+      - CD-UNGUARDED-PATH
+      - EG-RUNTIME-TOGGLE
+    assumptions:
+      - Servlet filter registration order is honoured by the runtime container.
+    weight: 35
+
+  - id: FPR-SAN-SQL
+    family: sanitised_input_sql
+    cwes: ["89"]
+    description: All dynamic values are passed as SQL bind parameters and any dynamic SQL identifiers come exclusively from a server-side allowlist map or enum.
+    required_evidence:
+      - all_values_parameterized_or_allowlisted
+      - no_raw_tainted_concatenation
+    disqualifying_evidence:
+      - CD-PARTIAL-PARAM
+      - EG-UNRESOLVED-IMPL
+    assumptions:
+      - JdbcTemplate parameter binding escapes values safely.
+    weight: 35
+
+  - id: FPR-SAN-PATH
+    family: sanitised_input_path
+    cwes: ["22"]
+    description: File path undergoes canonicalization (normalize) followed by strict base-directory containment (startsWith) and absolute-path rejection before file API access.
+    required_evidence:
+      - path_normalized_and_containment_checked
+      - absolute_paths_rejected
+    disqualifying_evidence:
+      - CD-PREFIX-PATH
+    assumptions:
+      - Base storage root property resolves to a trusted directory outside web roots.
+    weight: 35
+
+  - id: FPR-SAN-HTML
+    family: sanitised_input_html
+    cwes: ["79"]
+    description: Every user-controlled field reaching the HTML sink is HTML-escaped upstream (in controller, mapper, or renderer).
+    required_evidence:
+      - every_tainted_field_escaped
+    disqualifying_evidence:
+      - CD-RAW-FIELD
+      - EG-EXTERNAL-LIB
+    assumptions:
+      - HTML escaper neutralizes &, <, >, ", and ' characters consistently.
+    weight: 35
+
+  - id: FPR-SAN-REDIR
+    family: sanitised_input_redirect
+    cwes: ["601"]
+    description: Redirect target is parsed as a URI, validated for scheme/userinfo/backslash/protocol-relative paths, and matched against an exact host allowlist.
+    required_evidence:
+      - uri_parsed_and_exact_host_allowlisted
+      - protocol_relative_and_userinfo_blocked
+    disqualifying_evidence:
+      - CD-SUBSTRING-HOST
+    assumptions:
+      - Allowlisted host constants are trusted domains.
+    weight: 35
+
+  - id: FPR-SAN-UPLOAD
+    family: sanitised_input_upload
+    cwes: ["434"]
+    description: Uploaded file is validated by magic-byte content sniffing, renamed to a server-generated identifier, and stored outside static web-served paths.
+    required_evidence:
+      - magic_byte_sniffing_present
+      - server_generated_filename
+      - storage_outside_served_web_root
+    disqualifying_evidence:
+      - CD-CLIENT-FILENAME
+    assumptions:
+      - Default attachment directory is not exposed via static resource handlers.
+    weight: 35
+
+  - id: FPR-SAN-LOG
+    family: sanitised_input_logging
+    cwes: ["532"]
+    description: Logged object overrides toString() to mask sensitive fields and logger invocations do not log raw sensitive getters.
+    required_evidence:
+      - tostring_masks_sensitive_fields
+      - logger_uses_masked_representation
+    disqualifying_evidence:
+      - CD-RAW-FIELD
+    assumptions:
+      - SLF4J placeholder formatting invokes toString() on the logged object.
+    weight: 35
+
+  - id: FPR-SEC-01
+    family: externalized_secret
+    cwes: ["798"]
+    description: Credential is injected from external configuration (@Value / @ConfigurationProperties / environment) and actually bound to the sink rather than hardcoded literals.
+    required_evidence:
+      - credential_from_external_config
+      - external_config_bound_to_sink
+    disqualifying_evidence:
+      - CD-LITERAL-CREDENTIAL
+      - CD-UNUSED-EXTERNAL-CONFIG
+    assumptions:
+      - External configuration properties are populated from a secure secret store at runtime.
+    weight: 35
+
+  - id: FPR-DEP-01
+    family: absent_dependency_or_version
+    cwes: ["SCA"]
+    description: Vulnerable package is absent from build manifest or resolved version is outside affected range.
+    required_evidence:
+      - manifest_present_and_unaffected
+    disqualifying_evidence:
+      - vulnerable_version_present
+    assumptions:
+      - Build manifest accurately reflects deployed artifacts (inactive when no manifests exist in snapshot).
+    weight: 35
+
+  - id: FPR-CONF-01
+    family: safe_deployment_configuration
+    cwes: ["306", "22", "434"]
+    description: Security-deciding configuration is explicitly fixed to a safe value in available config and corroborated by application context.
+    required_evidence:
+      - configuration_explicitly_safe
+      - inventory_confirms_context
+    disqualifying_evidence:
+      - EG-RUNTIME-TOGGLE
+    assumptions:
+      - Deployment inventory reflects active environment settings.
+    weight: 20
+
+contradiction_detectors:
+  - id: CD-UNGUARDED-PATH
+    description: At least one reachable execution path from an entry point to the sink lacks the required authorization or authentication check.
+  - id: CD-PARTIAL-PARAM
+    description: SQL query binds some values while concatenating user-controlled strings (length checks do not neutralize SQL injection).
+  - id: CD-RAW-FIELD
+    description: At least one user-controlled or sensitive field reaches an HTML or logging sink unescaped or unmasked.
+  - id: CD-SUBSTRING-HOST
+    description: Redirect validation relies on substring contains/startsWith checks or allows protocol-relative // targets.
+  - id: CD-PREFIX-PATH
+    description: Path validation uses prefix/suffix string checks without canonicalization and base-directory containment.
+  - id: CD-LITERAL-CREDENTIAL
+    description: Hardcoded credential literal is passed directly to a DataSource or client configuration.
+  - id: CD-UNUSED-EXTERNAL-CONFIG
+    description: Externalized credentials config class exists in snapshot but is never injected or used at the sink.
+  - id: CD-CLIENT-FILENAME
+    description: File upload preserves client-supplied filename/extension without magic-byte verification or stores under a served web root.
+
+evidence_gap_detectors:
+  - id: EG-UNRESOLVED-IMPL
+    description: Security or data-access decision delegates to an interface or abstract type with no implementation in the snapshot.
+  - id: EG-EXTERNAL-LIB
+    description: Security control depends on an external/fictional package class whose implementation is unavailable.
+  - id: EG-RUNTIME-TOGGLE
+    description: Security behaviour is switched by @ConditionalOnProperty, @Profile, or @Value without default and runtime config is absent.
+  - id: EG-SCANNER-LOCATION
+    description: Flagged file or line range could not be verified or does not contain a matching sink.
+  - id: EG-INVENTORY-MISSING
+    description: Application context entry is absent from the inventory dataset.
+  - id: EG-PARSE-FAILURE
+    description: One or more Java files required regex fallback parsing.

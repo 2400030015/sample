@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}TriageLens — False Positive Investigator{% endblock %}</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <a href="/" style="color:#fff;text-decoration:none;">TriageLens</a>
+      <span class="brand-badge">UC07 · TEAM T33</span>
+    </div>
+    <nav class="nav-links">
+      <a href="/" class="{% if active_nav == 'dashboard' %}active{% endif %}">Findings Dashboard</a>
+      <a href="/upload" class="{% if active_nav == 'upload' %}active{% endif %}">Upload &amp; Context</a>
+      <a href="/docs" target="_blank">OpenAPI Docs</a>
+    </nav>
+  </header>
+  <main class="container">
+    {% block content %}{% endblock %}
+  </main>
+  <script src="/static/app.js"></script>
+</body>
+</html>
