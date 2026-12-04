@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -43,7 +44,8 @@ class Settings:
         variants_dir = Path(os.getenv("VARIANTS_DIR", str(base / "data" / "variants")))
         inventory_path = Path(os.getenv("INVENTORY_PATH", str(base / "data" / "inventory" / "applications.json")))
         config_dir = Path(os.getenv("CONFIG_DIR", str(base / "config")))
-        db_path = Path(os.getenv("DB_PATH", "/tmp/triagelens.db" if os.name != "nt" else str(base / "triagelens.db")))
+        default_db = Path(tempfile.gettempdir()) / "triagelens.db"
+        db_path = Path(os.getenv("DB_PATH", "/tmp/triagelens.db" if os.name != "nt" else str(default_db)))
 
         return cls(
             app_port=int(os.getenv("APP_PORT", "8080")),

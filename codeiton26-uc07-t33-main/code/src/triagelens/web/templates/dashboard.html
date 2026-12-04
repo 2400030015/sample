@@ -2,39 +2,51 @@
 {% block title %}Findings Dashboard — TriageLens{% endblock %}
 {% block content %}
 
-<div class="summary-grid">
+<div class="summary-grid" id="summaryGrid">
   <div class="stat-card">
     <div class="stat-label">Total Findings</div>
-    <div class="stat-value">{{ summary.total }}</div>
-    <div class="stat-sub">Pending review: {{ summary.by_status.get('HUMAN_REVIEW_PENDING', 0) }} · Reviewed: {{ summary.by_status.get('REVIEWED', 0) }}</div>
+    <div id="statTotal" class="stat-value">{{ summary.total }}</div>
+    <div id="statTotalSub" class="stat-sub">Pending review: {{ summary.by_status.get('HUMAN_REVIEW_PENDING', 0) }} · Reviewed: {{ summary.by_status.get('REVIEWED', 0) }}</div>
   </div>
   <div class="stat-card">
     <div class="stat-label">Likely False Positive</div>
-    <div class="stat-value" style="color:var(--fp-fg)">{{ summary.by_recommendation.get('LIKELY_FALSE_POSITIVE', 0) }}</div>
+    <div id="statFP" class="stat-value" style="color:var(--fp-fg)">{{ summary.by_recommendation.get('LIKELY_FALSE_POSITIVE', 0) }}</div>
     <div class="stat-sub">PDF label: Likely FP</div>
   </div>
   <div class="stat-card">
     <div class="stat-label">Needs More Evidence</div>
-    <div class="stat-value" style="color:var(--nme-fg)">{{ summary.by_recommendation.get('NEEDS_MORE_EVIDENCE', 0) }}</div>
+    <div id="statNME" class="stat-value" style="color:var(--nme-fg)">{{ summary.by_recommendation.get('NEEDS_MORE_EVIDENCE', 0) }}</div>
     <div class="stat-sub">PDF label: Needs manual review</div>
   </div>
   <div class="stat-card">
     <div class="stat-label">Likely Valid Defect</div>
-    <div class="stat-value" style="color:var(--valid-fg)">{{ summary.by_recommendation.get('LIKELY_VALID_DEFECT', 0) }}</div>
+    <div id="statValid" class="stat-value" style="color:var(--valid-fg)">{{ summary.by_recommendation.get('LIKELY_VALID_DEFECT', 0) }}</div>
     <div class="stat-sub">PDF label: Likely valid</div>
   </div>
   <div class="stat-card">
     <div class="stat-label">Human Reviewed</div>
-    <div class="stat-value">{{ summary.by_status.get('REVIEWED', 0) }}</div>
+    <div id="statReviewed" class="stat-value">{{ summary.by_status.get('REVIEWED', 0) }}</div>
     <div class="stat-sub">AI never auto-closes findings</div>
+  </div>
+</div>
+
+<!-- Dashboard Inline SVG Charts Strip -->
+<div class="charts-strip" id="chartsStrip" data-summary='{{ summary | tojson | e }}'>
+  <div class="chart-card">
+    <div class="chart-title">AI Recommendations Split</div>
+    <div id="chartRecDonut" class="chart-body"></div>
+  </div>
+  <div class="chart-card">
+    <div class="chart-title">Findings by CWE Family</div>
+    <div id="chartCweBar" class="chart-body"></div>
   </div>
 </div>
 
 <div class="card">
   <div class="toolbar">
     <div class="toolbar-group">
-      <button id="analyzeAllBtn" class="btn btn-primary" onclick="analyzeAll()">Analyze All</button>
-      <button class="btn" onclick="loadDefaultDataset()">Reload Bundled 20 Cases</button>
+      <button id="analyzeAllBtn" type="button" class="btn btn-primary" onclick="analyzeAll()">Analyze All</button>
+      <button type="button" class="btn" onclick="loadDefaultDataset()">Reload Bundled 20 Cases</button>
       <div class="progress-wrap" title="Batch analysis progress">
         <div id="progressFill" class="progress-fill"></div>
       </div>
@@ -72,35 +84,49 @@
     </form>
   </div>
 
-  <div style="overflow-x:auto">
-    <table>
+  <div class="table-scroll">
+    <table id="findingsTable" class="dash-table">
       <thead>
         <tr>
-          <th>Finding ID</th>
-          <th>CWE</th>
-          <th>Category</th>
-          <th>Severity</th>
-          <th>Scanner Conf.</th>
-          <th>Repository</th>
-          <th>File</th>
-          <th>Investigation Status</th>
-          <th>AI Recommendation</th>
-          <th>Final Disposition</th>
-          <th>Action</th>
+          <th class="sortable nowrap" data-sort-idx="0" data-sort-type="text" onclick="sortDashboardTable(0, 'text', this)">Finding ID <span class="sort-ind">&#x2195;</span></th>
+          <th class="sortable nowrap" data-sort-idx="1" data-sort-type="cwe" onclick="sortDashboardTable(1, 'cwe', this)">CWE <span class="sort-ind">&#x2195;</span></th>
+          <th class="sortable" data-sort-idx="2" data-sort-type="text" onclick="sortDashboardTable(2, 'text', this)">Category <span class="sort-ind">&#x2195;</span></th>
+          <th class="sortable nowrap sort-asc" data-sort-idx="3" data-sort-type="severity" onclick="sortDashboardTable(3, 'severity', this)">Severity <span class="sort-ind">&#x25B2;</span></th>
+          <th class="sortable nowrap" data-sort-idx="4" data-sort-type="text" onclick="sortDashboardTable(4, 'text', this)">Scanner Conf. <span class="sort-ind">&#x2195;</span></th>
+          <th class="sortable" data-sort-idx="5" data-sort-type="text" onclick="sortDashboardTable(5, 'text', this)">Repository <span class="sort-ind">&#x2195;</span></th>
+          <th class="sortable nowrap" data-sort-idx="6" data-sort-type="text" onclick="sortDashboardTable(6, 'text', this)">File <span class="sort-ind">&#x2195;</span></th>
+          <th class="sortable nowrap" data-sort-idx="7" data-sort-type="text" onclick="sortDashboardTable(7, 'text', this)">Status <span class="sort-ind">&#x2195;</span></th>
+          <th class="sortable nowrap" data-sort-idx="8" data-sort-type="text" onclick="sortDashboardTable(8, 'text', this)">AI Recommendation <span class="sort-ind">&#x2195;</span></th>
+          <th class="sortable nowrap" data-sort-idx="9" data-sort-type="num" onclick="sortDashboardTable(9, 'num', this)">FP / Ref <span class="sort-ind">&#x2195;</span></th>
+          <th class="sortable nowrap" data-sort-idx="10" data-sort-type="num" onclick="sortDashboardTable(10, 'num', this)">Confidence <span class="sort-ind">&#x2195;</span></th>
+          <th class="sortable nowrap" data-sort-idx="11" data-sort-type="text" onclick="sortDashboardTable(11, 'text', this)">Final Disposition <span class="sort-ind">&#x2195;</span></th>
+          <th class="nowrap">Action</th>
         </tr>
       </thead>
       <tbody>
         {% for f in findings %}
-        <tr class="clickable-row" onclick="if(event.target.tagName !== 'BUTTON') window.location.href='/findings/{{ f.finding_id }}'">
-          <td><strong><a href="/findings/{{ f.finding_id }}">{{ f.finding_id }}</a></strong></td>
-          <td title="{{ f.cwe_name }}">CWE-{{ f.primary_cwe }}</td>
-          <td>{{ f.category_name }}</td>
-          <td><span class="chip chip-neutral">{{ f.scanner_severity }}</span></td>
-          <td>{{ f.scanner_confidence }}</td>
-          <td>{{ f.repository_name }}</td>
-          <td><code>{{ f.file_name }}</code>:{{ f.start_line }}-{{ f.end_line }}</td>
-          <td><span class="chip chip-neutral">{{ f.status.value }}</span></td>
-          <td>
+        {% set sc = scores_map.get(f.finding_id) %}
+        {% set sev_lower = f.scanner_severity.lower() %}
+        <tr class="clickable-row"
+            data-finding-id="{{ f.finding_id }}"
+            onclick="if(!event.target.closest('button, a')) window.location.href='/findings/{{ f.finding_id }}'">
+          <td class="nowrap"><strong><a href="/findings/{{ f.finding_id }}">{{ f.finding_id }}</a></strong></td>
+          <td class="nowrap" data-sort-val="{{ f.primary_cwe }}" title="{{ f.cwe_name }}">CWE-{{ f.primary_cwe }}</td>
+          <td class="col-wrap">{{ f.category_name }}</td>
+          <td class="nowrap" data-sort-val="{{ f.scanner_severity }}">
+            <span class="chip sev-{{ sev_lower }}">{{ f.scanner_severity }}</span>
+          </td>
+          <td class="nowrap">{{ f.scanner_confidence }}</td>
+          <td class="col-wrap">{{ f.repository_name }}</td>
+          <td class="nowrap"><code>{{ f.file_name }}</code>:{{ f.start_line }}-{{ f.end_line }}</td>
+          <td class="nowrap col-status">
+            {% if f.status.value == 'IN_PROGRESS' %}
+              <span class="chip chip-nme"><span class="spinner"></span> IN_PROGRESS</span>
+            {% else %}
+              <span class="chip chip-neutral">{{ f.status.value }}</span>
+            {% endif %}
+          </td>
+          <td class="nowrap col-rec">
             {% if f.ai_recommendation %}
               {% if f.ai_recommendation.value == 'LIKELY_FALSE_POSITIVE' %}
                 <span class="chip chip-fp">LIKELY_FALSE_POSITIVE</span>
@@ -110,25 +136,40 @@
                 <span class="chip chip-valid">LIKELY_VALID_DEFECT</span>
               {% endif %}
             {% else %}
-              <span style="color:var(--muted)">—</span>
+              <span class="muted">—</span>
             {% endif %}
           </td>
-          <td>
+          <td class="nowrap col-scores" data-sort-val="{{ sc.fp_score if sc else -1 }}">
+            {% if sc %}<strong>{{ sc.fp_score }}</strong> / {{ sc.ref_score }}{% else %}<span class="muted"></span>{% endif %}
+          </td>
+          <td class="nowrap col-conf" data-sort-val="{{ sc.confidence if sc else -1 }}">
+            {% if sc %}{{ '%.2f'|format(sc.confidence) }}{% else %}<span class="muted"></span>{% endif %}
+          </td>
+          <td class="nowrap col-disp">
             {% if f.final_disposition %}
-              <strong>{{ f.final_disposition }}</strong>
+              {% if f.ai_recommendation and f.final_disposition != f.ai_recommendation.value %}
+                <div class="disp-override-line">
+                  <span class="muted">AI: {{ f.ai_recommendation.value | replace('LIKELY_FALSE_POSITIVE', 'FP') | replace('LIKELY_VALID_DEFECT', 'VALID') | replace('NEEDS_MORE_EVIDENCE', 'NEEDS MORE') }}</span>
+                  &rarr;
+                  <strong>Human: {{ f.final_disposition | replace('LIKELY_FALSE_POSITIVE', 'FP') | replace('LIKELY_VALID_DEFECT', 'VALID') | replace('NEEDS_MORE_EVIDENCE', 'NEEDS MORE') | replace('NEEDS_FURTHER_REVIEW', 'NEEDS REVIEW') }}</strong>
+                  <span class="chip chip-nme" style="margin-left:4px;">overridden</span>
+                </div>
+              {% else %}
+                <strong>{{ f.final_disposition }}</strong>
+              {% endif %}
               {% if reviewers.get(f.finding_id) %}
-                <span style="color:var(--muted);font-size:11px">({{ reviewers[f.finding_id] }})</span>
+                <span class="muted" style="font-size:11px">({{ reviewers[f.finding_id] }})</span>
               {% endif %}
             {% else %}
-              <span style="color:var(--muted)">—</span>
+              <span class="muted">—</span>
             {% endif %}
           </td>
-          <td>
-            <button class="btn btn-sm btn-primary" onclick="event.stopPropagation(); analyzeOne('{{ f.finding_id }}', this)">Analyze</button>
+          <td class="nowrap">
+            <button type="button" class="btn btn-sm btn-primary" onclick="event.stopPropagation(); analyzeOne('{{ f.finding_id }}', this)">Analyze</button>
           </td>
         </tr>
         {% else %}
-        <tr><td colspan="11" style="text-align:center;color:var(--muted);padding:24px;">No findings match the current filter. Click "Reload Bundled 20 Cases" or upload a dump.</td></tr>
+        <tr><td colspan="13" style="text-align:center;color:var(--muted);padding:24px;">No findings match the current filter. Click "Reload Bundled 20 Cases" or upload a dump.</td></tr>
         {% endfor %}
       </tbody>
     </table>

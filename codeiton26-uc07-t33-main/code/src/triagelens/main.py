@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from pathlib import Path
 from typing import Any, Optional
 
@@ -36,6 +37,17 @@ from triagelens.settings import Settings
 from triagelens.snapshot import SnapshotLoader
 from triagelens.storage import Database
 from triagelens.storage.db import utc_now
+from triagelens.view_model import build_walkthrough_view_model
+
+
+_SEVERITY_ORDER = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3}
+
+
+def _sort_findings_default(items: list[Any]) -> list[Any]:
+    return sorted(
+        items,
+        key=lambda f: (_SEVERITY_ORDER.get((f.scanner_severity or "").upper(), 9), f.finding_id),
+    )
 
 
 def create_app(settings: Optional[Settings] = None) -> FastAPI:
@@ -50,13 +62,14 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     audit = AuditService(db)
     review_service = ReviewService(db, audit)
     enricher = ContextEnricher(cfg.inventory_path)
-    snapshot_loader = SnapshotLoader([cfg.data_dir, cfg.variants_dir])
+    mutations_dir = cfg.variants_dir.parent / "mutations"
+    snapshot_loader = SnapshotLoader([cfg.data_dir, cfg.variants_dir, mutations_dir])
     engine_cfg = load_engine_config(cfg.config_dir)
     scanner_rules = load_scanner_rules(cfg.data_dir)
     historical_cases = load_historical_cases(cfg.data_dir)
 
     batch_lock = threading.Lock()
-    batch_state: dict[str, Any] = {"running": False, "total": 0, "completed": 0, "current": ""}
+    batch_state: dict[str, Any] = {"running": False, "total": 0, "completed": 0, "current": "", "elapsed_seconds": 0.0}
 
     # Auto-load bundled dataset on startup if DB is empty and data_dir exists
     if not db.list_findings() and (cfg.data_dir / "02_current_vulnerabilities").exists():
@@ -137,11 +150,13 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
             raise HTTPException(status_code=500, detail=f"Analysis failed for {finding_id}: {exc}") from exc
 
     def _run_batch(finding_ids: list[str]) -> None:
+        t0 = time.monotonic()
         with batch_lock:
             batch_state["running"] = True
             batch_state["total"] = len(finding_ids)
             batch_state["completed"] = 0
             batch_state["current"] = ""
+            batch_state["elapsed_seconds"] = 0.0
         try:
             for fid in finding_ids:
                 with batch_lock:
@@ -152,16 +167,19 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
                     pass
                 with batch_lock:
                     batch_state["completed"] += 1
+                    batch_state["elapsed_seconds"] = round(time.monotonic() - t0, 1)
         finally:
             with batch_lock:
                 batch_state["running"] = False
                 batch_state["current"] = ""
+                batch_state["elapsed_seconds"] = round(time.monotonic() - t0, 1)
 
     def _compute_summary(findings: list[Any]) -> dict[str, Any]:
         by_status: dict[str, int] = {}
         by_rec: dict[str, int] = {}
         by_disp: dict[str, int] = {}
         by_sev: dict[str, int] = {}
+        by_cwe: dict[str, int] = {}
         cwes: set[str] = set()
         for f in findings:
             by_status[f.status.value] = by_status.get(f.status.value, 0) + 1
@@ -170,14 +188,17 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
             if f.final_disposition:
                 by_disp[f.final_disposition] = by_disp.get(f.final_disposition, 0) + 1
             by_sev[f.scanner_severity] = by_sev.get(f.scanner_severity, 0) + 1
+            by_cwe[f.primary_cwe] = by_cwe.get(f.primary_cwe, 0) + 1
             cwes.add(f.primary_cwe)
+        sorted_cwes = sorted(cwes, key=lambda x: int(x) if x.isdigit() else 9999)
         return {
             "total": len(findings),
             "by_status": by_status,
             "by_recommendation": by_rec,
             "by_disposition": by_disp,
             "by_severity": by_sev,
-            "cwes": sorted(cwes, key=lambda x: int(x) if x.isdigit() else 9999),
+            "by_cwe": {c: by_cwe[c] for c in sorted_cwes},
+            "cwes": sorted_cwes,
         }
 
     # ---------------- Health ----------------
@@ -195,17 +216,16 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         recommendation: Optional[str] = Query(default=None),
     ) -> HTMLResponse:
         all_findings = db.list_findings()
-        filtered = db.list_findings(
-            status=status or None,
-            cwe=cwe or None,
-            severity=severity or None,
-            recommendation=recommendation or None,
+        filtered = _sort_findings_default(
+            db.list_findings(
+                status=status or None,
+                cwe=cwe or None,
+                severity=severity or None,
+                recommendation=recommendation or None,
+            )
         )
-        reviewers: dict[str, str] = {}
-        for f in filtered:
-            dec = db.get_latest_decision(f.finding_id)
-            if dec:
-                reviewers[f.finding_id] = dec.reviewer
+        reviewers = db.get_latest_reviewers_map()
+        scores_map = db.get_latest_scores_map()
         return templates.TemplateResponse(
             request=request,
             name="dashboard.html",
@@ -214,6 +234,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
                 "findings": filtered,
                 "summary": _compute_summary(all_findings),
                 "reviewers": reviewers,
+                "scores_map": scores_map,
                 "filters": {
                     "status": status or "",
                     "cwe": cwe or "",
@@ -261,6 +282,28 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         except Exception:
             flagged_lines = []
 
+        ordered = _sort_findings_default(db.list_findings())
+        ordered_ids = [f.finding_id for f in ordered]
+        prev_id: Optional[str] = None
+        next_id: Optional[str] = None
+        if finding_id in ordered_ids:
+            idx = ordered_ids.index(finding_id)
+            if idx > 0:
+                prev_id = ordered_ids[idx - 1]
+            if idx + 1 < len(ordered_ids):
+                next_id = ordered_ids[idx + 1]
+
+        vm = build_walkthrough_view_model(
+            finding=finding,
+            app_ctx=app_ctx,
+            rule=rule,
+            result=result,
+            decision=decision,
+            audit_events=audit_events,
+            snapshot_loader=snapshot_loader,
+            engine_cfg=engine_cfg,
+        )
+
         return templates.TemplateResponse(
             request=request,
             name="walkthrough.html",
@@ -273,6 +316,9 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
                 "decision": decision,
                 "audit_events": audit_events,
                 "flagged_lines": flagged_lines,
+                "vm": vm,
+                "prev_finding_id": prev_id,
+                "next_finding_id": next_id,
             },
         )
 
@@ -301,6 +347,21 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
             actor="system",
             event_type="ingested",
             details={"source": "load-variants", "loaded": report.loaded, "rejected": report.rejected},
+            config_hash=engine_cfg.config_hash,
+        )
+        return report
+
+    @app.post("/api/datasets/load-mutations", response_model=IngestReport)
+    def api_load_mutations() -> IngestReport:
+        if not (mutations_dir / "02_current_vulnerabilities").exists():
+            raise HTTPException(status_code=404, detail="Mutations directory not found")
+        findings, report = load_default_dataset(mutations_dir)
+        for f in findings:
+            db.upsert_finding(f)
+        audit.record(
+            actor="system",
+            event_type="ingested",
+            details={"source": "load-mutations", "loaded": report.loaded, "rejected": report.rejected},
             config_hash=engine_cfg.config_hash,
         )
         return report
@@ -339,21 +400,56 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         severity: Optional[str] = None,
         recommendation: Optional[str] = None,
     ) -> list[dict[str, Any]]:
-        items = db.list_findings(status=status, cwe=cwe, severity=severity, recommendation=recommendation)
-        return [f.model_dump(mode="json") for f in items]
+        items = _sort_findings_default(
+            db.list_findings(status=status, cwe=cwe, severity=severity, recommendation=recommendation)
+        )
+        scores_map = db.get_latest_scores_map()
+        reviewers_map = db.get_latest_reviewers_map()
+        out: list[dict[str, Any]] = []
+        for f in items:
+            d = f.model_dump(mode="json")
+            sc = scores_map.get(f.finding_id)
+            d["fp_score"] = sc["fp_score"] if sc else None
+            d["ref_score"] = sc["ref_score"] if sc else None
+            d["ai_confidence"] = sc["confidence"] if sc else None
+            d["reviewer"] = reviewers_map.get(f.finding_id)
+            out.append(d)
+        return out
 
     @app.get("/api/findings/{finding_id}")
     def api_get_finding(finding_id: str) -> dict[str, Any]:
         finding = db.get_finding(finding_id)
         if not finding:
             raise HTTPException(status_code=404, detail="Finding not found")
+        app_ctx = enricher.enrich(finding)
         latest = db.get_latest_result(finding_id)
+        result = latest[1] if latest else None
         decision = db.get_latest_decision(finding_id)
+        audit_events = audit.timeline(finding_id=finding_id)
+        vm = build_walkthrough_view_model(
+            finding=finding,
+            app_ctx=app_ctx,
+            rule=scanner_rules.get(finding.scanner_rule_id),
+            result=result,
+            decision=decision,
+            audit_events=audit_events,
+            snapshot_loader=snapshot_loader,
+            engine_cfg=engine_cfg,
+        )
         return {
             "finding": finding.model_dump(mode="json"),
-            "application_context": enricher.enrich(finding).model_dump(mode="json"),
-            "latest_result": latest[1].model_dump(mode="json") if latest else None,
+            "application_context": app_ctx.model_dump(mode="json"),
+            "latest_result": result.model_dump(mode="json") if result else None,
             "decision": decision.model_dump(mode="json") if decision else None,
+            "view_model": {
+                "headline": vm["headline"],
+                "recommendation_subtitle": vm["recommendation_subtitle"],
+                "deciding_evidence_ids": vm["deciding_evidence_ids"],
+                "path_views": vm["path_views"],
+                "conditional_branches": vm["conditional_branches"],
+                "plain_summary": vm["plain_summary"],
+                "missing_items_actionable": vm["missing_items_actionable"],
+            },
         }
 
     @app.post("/api/findings/{finding_id}/analyze")
@@ -365,9 +461,15 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         with batch_lock:
             if batch_state["running"]:
                 return {"started": False, "message": "Batch analysis already in progress"}
-        ids = [f.finding_id for f in db.list_findings()]
+        all_findings = db.list_findings()
+        ids = [
+            f.finding_id
+            for f in all_findings
+            if f.status != InvestigationStatus.REVIEWED and db.get_latest_decision(f.finding_id) is None
+        ]
+        skipped = len(all_findings) - len(ids)
         background_tasks.add_task(_run_batch, ids)
-        return {"started": True, "total": len(ids)}
+        return {"started": True, "total": len(ids), "skipped_reviewed": skipped}
 
     @app.get("/api/progress")
     def api_progress() -> dict[str, Any]:
@@ -440,22 +542,67 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         finding = db.get_finding(finding_id)
         if not finding:
             raise HTTPException(status_code=404, detail="Finding not found")
+        app_ctx = enricher.enrich(finding)
+        rule = scanner_rules.get(finding.scanner_rule_id)
         latest = db.get_latest_result(finding_id)
         result = latest[1] if latest else None
         decision = db.get_latest_decision(finding_id)
         events = audit.timeline(finding_id=finding_id)
         audit.record("system", "report_exported", finding_id, {"format": "html"}, config_hash=engine_cfg.config_hash)
+        vm = build_walkthrough_view_model(
+            finding=finding,
+            app_ctx=app_ctx,
+            rule=rule,
+            result=result,
+            decision=decision,
+            audit_events=events,
+            snapshot_loader=snapshot_loader,
+            engine_cfg=engine_cfg,
+        )
         return templates.TemplateResponse(
             request=request,
             name="report_print.html",
             context={
                 "finding": finding,
-                "app_ctx": enricher.enrich(finding),
+                "app_ctx": app_ctx,
                 "result": result,
                 "decision": decision,
                 "audit_events": events,
+                "vm": vm,
             },
         )
+
+    @app.get("/api/demo-sequence")
+    def api_demo_sequence() -> dict[str, Any]:
+        """Select highest-confidence analyzed finding from each category (FP, VALID, NEEDS_MORE_EVIDENCE) dynamically."""
+        findings = db.list_findings()
+        scores_map = db.get_latest_scores_map()
+        picks: list[dict[str, Any]] = []
+        for rec_val, label in [
+            ("LIKELY_FALSE_POSITIVE", "Likely FP"),
+            ("LIKELY_VALID_DEFECT", "Likely valid"),
+            ("NEEDS_MORE_EVIDENCE", "Needs manual review"),
+        ]:
+            candidates = [f for f in findings if f.ai_recommendation and f.ai_recommendation.value == rec_val]
+            if not candidates:
+                continue
+            best = max(
+                candidates,
+                key=lambda f: (
+                    float(scores_map.get(f.finding_id, {}).get("confidence", 0.0)),
+                    f.finding_id,
+                ),
+            )
+            picks.append(
+                {
+                    "finding_id": best.finding_id,
+                    "recommendation": rec_val,
+                    "label": label,
+                    "confidence": float(scores_map.get(best.finding_id, {}).get("confidence", 0.0)),
+                    "cwe": f"CWE-{best.primary_cwe}",
+                }
+            )
+        return {"sequence": picks}
 
     @app.get("/api/audit")
     def api_audit(finding_id: Optional[str] = None) -> list[dict[str, Any]]:
@@ -481,16 +628,30 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         import hashlib
         from triagelens.config_loader import EngineConfig
 
+        reviewer = str(payload.get("reviewer") or "").strip()
+        if not reviewer:
+            raise HTTPException(status_code=400, detail="Reviewer name is required to update configuration")
+
         th_in = payload.get("thresholds")
         if not isinstance(th_in, dict):
             raise HTTPException(status_code=400, detail="Payload must contain a 'thresholds' object")
 
+        if (
+            "guards" in payload
+            or "guards" in th_in
+            or any(k in th_in for k in ("any_contradiction_blocks_fp", "deciding_gap_forces_needs_more_evidence"))
+        ):
+            raise HTTPException(status_code=400, detail="Safety guards are read-only and cannot be modified via API")
+
+        old_thresholds = dict(engine_cfg.thresholds.get("thresholds", {}))
         merged = {
             "version": engine_cfg.thresholds.get("version", "1.0"),
-            "thresholds": dict(engine_cfg.thresholds.get("thresholds", {})),
+            "thresholds": dict(old_thresholds),
             "guards": dict(engine_cfg.thresholds.get("guards", {})),
         }
         inner_th = th_in.get("thresholds", th_in)
+        if not isinstance(inner_th, dict):
+            raise HTTPException(status_code=400, detail="Invalid 'thresholds' structure")
         for key in ("fp_min_confidence", "fp_min_reference", "valid_max_confidence"):
             if key in inner_th:
                 try:
@@ -500,12 +661,6 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
                 if not 0 <= val <= 100:
                     raise HTTPException(status_code=400, detail=f"{key} must be between 0 and 100")
                 merged["thresholds"][key] = val
-
-        inner_guards = th_in.get("guards", {})
-        if isinstance(inner_guards, dict):
-            for gkey in ("any_contradiction_blocks_fp", "deciding_gap_forces_needs_more_evidence"):
-                if gkey in inner_guards:
-                    merged["guards"][gkey] = bool(inner_guards[gkey])
 
         new_hash = "sha256:" + hashlib.sha256(
             json.dumps(
@@ -524,6 +679,12 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
             fp_confidence=engine_cfg.fp_confidence,
             reference_score=engine_cfg.reference_score,
             thresholds=merged,
+            config_hash=new_hash,
+        )
+        audit.record(
+            actor=reviewer,
+            event_type="config_changed",
+            details={"old_thresholds": old_thresholds, "new_thresholds": merged["thresholds"]},
             config_hash=new_hash,
         )
         return {"config_hash": engine_cfg.config_hash, "thresholds": engine_cfg.thresholds}

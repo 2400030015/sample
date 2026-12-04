@@ -230,12 +230,12 @@ def _extract_urls_from_mapping(anns: list[AnnotationInfo], class_base_urls: list
                 paths.append(base or "/")
             else:
                 for lit in literals:
-                    if ann.name == "RequestMapping" and "value" in ann.args_text and "method" in ann.args_text:
-                        paths.append((base.rstrip("/") + "/" + lit.lstrip("/")) if base else lit)
+                    if base:
+                        paths.append(base.rstrip("/") + "/" + lit.lstrip("/"))
                     elif lit.startswith("/"):
-                        paths.append((base.rstrip("/") + "/" + lit.lstrip("/")) if base and not lit.startswith(base) else lit)
+                        paths.append(lit)
                     else:
-                        paths.append((base.rstrip("/") + "/" + lit) if base else "/" + lit)
+                        paths.append("/" + lit)
     return paths
 
 

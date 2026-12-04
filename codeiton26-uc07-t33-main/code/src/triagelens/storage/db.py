@@ -283,6 +283,49 @@ class Database:
             return None
         return int(row["run_id"]), InvestigationResult.model_validate_json(row["result_json"])
 
+    def get_latest_scores_map(self) -> dict[str, dict[str, Any]]:
+        """Return {finding_id: {fp_score, ref_score, confidence}} for latest run of each finding."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT r.finding_id, r.result_json
+                FROM analysis_runs r
+                INNER JOIN (
+                    SELECT finding_id, MAX(run_id) AS max_id
+                    FROM analysis_runs
+                    GROUP BY finding_id
+                ) latest ON r.finding_id = latest.finding_id AND r.run_id = latest.max_id
+                """
+            ).fetchall()
+        out: dict[str, dict[str, Any]] = {}
+        for row in rows:
+            try:
+                data = json.loads(row["result_json"])
+                out[row["finding_id"]] = {
+                    "fp_score": int(data.get("fp_confidence", {}).get("score", 0)),
+                    "ref_score": int(data.get("reference_score", {}).get("score", 0)),
+                    "confidence": float(data.get("confidence", 0.0)),
+                }
+            except Exception:
+                continue
+        return out
+
+    def get_latest_reviewers_map(self) -> dict[str, str]:
+        """Return {finding_id: reviewer} for latest human decision of each finding."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT d.finding_id, d.reviewer
+                FROM review_decisions d
+                INNER JOIN (
+                    SELECT finding_id, MAX(id) AS max_id
+                    FROM review_decisions
+                    GROUP BY finding_id
+                ) latest ON d.finding_id = latest.finding_id AND d.id = latest.max_id
+                """
+            ).fetchall()
+        return {row["finding_id"]: row["reviewer"] for row in rows}
+
     def save_review_decision(
         self,
         finding_id: str,

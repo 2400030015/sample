@@ -4,15 +4,29 @@
   <meta charset="utf-8">
   <title>Evidence Package — {{ finding.finding_id }}</title>
   <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #111; margin: 28px; line-height: 1.45; font-size: 13px; }
-    h1 { margin: 0 0 6px; font-size: 20px; }
-    h2 { margin: 18px 0 8px; font-size: 15px; border-bottom: 1px solid #cbd5e1; padding-bottom: 4px; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #0f172a; background: #fff; margin: 28px; line-height: 1.45; font-size: 13px; }
+    h1 { margin: 0 0 4px; font-size: 20px; }
+    h2 { margin: 20px 0 8px; font-size: 15px; border-bottom: 1px solid #cbd5e1; padding-bottom: 4px; }
     table { width: 100%; border-collapse: collapse; margin: 8px 0; }
     th, td { border: 1px solid #cbd5e1; padding: 6px 8px; text-align: left; vertical-align: top; }
     th { background: #f1f5f9; font-size: 11px; text-transform: uppercase; }
     code { background: #f1f5f9; padding: 1px 4px; border-radius: 3px; font-size: 12px; }
-    .badge { display: inline-block; padding: 2px 8px; border: 1px solid #94a3b8; border-radius: 4px; font-weight: 600; font-size: 11px; }
-    @media print { .no-print { display: none; } }
+    .badge { display: inline-block; padding: 3px 9px; border: 1px solid #94a3b8; border-radius: 4px; font-weight: 700; font-size: 11px; }
+    .badge-fp { background: #ecfdf5; border-color: #10b981; color: #065f46; }
+    .badge-nme { background: #fffbeb; border-color: #f59e0b; color: #92400e; }
+    .badge-valid { background: #fef2f2; border-color: #ef4444; color: #991b1b; }
+    .print-summary-card { border: 1.5px solid #cbd5e1; border-left: 5px solid #334155; border-radius: 6px; padding: 14px 16px; margin: 14px 0 18px; background: #f8fafc; }
+    .print-summary-card.fp { border-left-color: #10b981; }
+    .print-summary-card.nme { border-left-color: #f59e0b; }
+    .print-summary-card.valid { border-left-color: #ef4444; }
+    .print-summary-row { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; }
+    .print-why { margin: 8px 0 0; font-weight: 600; }
+    .section-break { page-break-before: auto; }
+    @media print {
+      .no-print { display: none !important; }
+      .page-break { page-break-before: always; break-before: page; }
+      body { margin: 14mm; }
+    }
   </style>
 </head>
 <body>
@@ -21,38 +35,87 @@
     <a href="/findings/{{ finding.finding_id }}" style="margin-left:12px;">&larr; Back to Walkthrough</a>
   </div>
   <h1>TriageLens Evidence Package — {{ finding.finding_id }}</h1>
-  <div>Generated for review &amp; audit · <strong>Human approval required; scores are not approval.</strong></div>
+  <div style="color:#475569;font-size:12px;">Generated for audit &amp; review · <strong>Mandatory human approval required; scores are not approval.</strong></div>
 
-  <h2>1. Vulnerability &amp; Application Context</h2>
+  {% if result %}
+  <div class="print-summary-card {% if result.recommendation.value == 'LIKELY_FALSE_POSITIVE' %}fp{% elif result.recommendation.value == 'NEEDS_MORE_EVIDENCE' %}nme{% else %}valid{% endif %}">
+    <div class="print-summary-row">
+      <div>
+        <span class="badge {% if result.recommendation.value == 'LIKELY_FALSE_POSITIVE' %}badge-fp{% elif result.recommendation.value == 'NEEDS_MORE_EVIDENCE' %}badge-nme{% else %}badge-valid{% endif %}">
+          {{ result.recommendation.value }} ({{ vm.recommendation_subtitle if vm else '' }})
+        </span>
+        <strong style="margin-left:8px;">Confidence: {{ '%.2f'|format(result.confidence) }}</strong>
+      </div>
+      <div>
+        <strong>FP Score:</strong> {{ result.fp_confidence.score }}/100 ·
+        <strong>Reference Score:</strong> {{ result.reference_score.score }}/100
+      </div>
+    </div>
+    {% if vm and vm.headline %}
+    <div class="print-why">Why: {{ vm.headline }}</div>
+    {% endif %}
+    <div style="margin-top:6px;font-size:12px;color:#334155;">
+      <strong>Status:</strong> {{ finding.status.value }}
+      {% if decision %} · <strong>Final Disposition:</strong> {{ decision.final_disposition }} ({{ decision.action.value }} by {{ decision.reviewer }} at {{ decision.decided_at }}){% endif %}
+    </div>
+  </div>
+  {% endif %}
+
+  <h2>Vulnerability &amp; Application Context</h2>
   <p>
     <strong>Repository:</strong> <code>{{ finding.repository_name }}</code> |
     <strong>File:</strong> <code>{{ finding.file_name }}:{{ finding.start_line }}-{{ finding.end_line }}</code> |
     <strong>CWE:</strong> CWE-{{ finding.primary_cwe }} ({{ finding.cwe_name }}) |
     <strong>Rule:</strong> <code>{{ finding.scanner_rule_id }}</code> ({{ finding.scanner_severity }}, {{ finding.scanner_confidence }})<br>
-    <strong>App Context:</strong> {{ app_ctx.application_name or 'not provided' }} · Exposure: {{ app_ctx.internet_exposure or 'not provided' }} · Data: {{ app_ctx.data_classification or 'not provided' }}
+    {% if app_ctx.found %}
+    <strong>App Context:</strong> {{ app_ctx.application_name or '—' }} · Exposure: {{ app_ctx.internet_exposure or '—' }} · Data: {{ app_ctx.data_classification or '—' }}
+    {% else %}
+    <strong>App Context:</strong> Inventory entry not present
+    {% endif %}
   </p>
 
   {% if result %}
-  <h2>2. Recommendation &amp; Scores</h2>
+  <h2>Analysis Summary &amp; Scores</h2>
+  {% if vm and vm.plain_summary %}
   <p>
-    <span class="badge">{{ result.recommendation.value }}</span>
-    <strong>Confidence:</strong> {{ '%.2f'|format(result.confidence) }} |
-    <strong>FP Confidence:</strong> {{ result.fp_confidence.score }}/100 |
-    <strong>Reference Score:</strong> {{ result.reference_score.score }}/100<br>
-    <code>config_hash={{ result.config_hash }}</code> | <code>result_hash={{ result.result_hash }}</code>
+    <strong>What the scanner saw:</strong> {{ vm.plain_summary.scanner_saw }}<br>
+    <strong>What the code does:</strong> {{ vm.plain_summary.code_behavior }}<br>
+    <strong>Deciding fact:</strong> {{ vm.plain_summary.deciding_fact }}<br>
+    <strong>Recommended next action:</strong> {{ vm.plain_summary.next_action }}
   </p>
+  {% else %}
   <p>{{ result.technical_explanation }}</p>
+  {% endif %}
+  <p style="font-size:11px;color:#475569;"><code>config_hash={{ result.config_hash }}</code> | <code>result_hash={{ result.result_hash }}</code></p>
 
-  <h2>3. Execution Paths</h2>
+  <h2 class="page-break">Execution Paths</h2>
+  {% if vm and vm.path_views %}
+  <ul>
+    {% for pv in vm.path_views %}
+    <li>
+      <strong>Path {{ pv.index }} [{{ pv.status }}]:</strong>
+      <code>{% for n in pv.nodes %}{{ n.label }}{% if not loop.last %} -&gt; {% endif %}{% endfor %}</code>
+      {% if pv.fork %}
+      <div><em>Conditional switch {{ pv.fork.property_name }} (actual: unknown):</em>
+        {% for b in pv.fork.branches %}{{ b.condition_label }} &rarr; {{ b.effect }}{% if not loop.last %}; {% endif %}{% endfor %}
+      </div>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
   <ul>
     {% for p in result.execution_paths %}<li><code>{{ p | join(' -> ') }}</code></li>{% else %}<li>None traced</li>{% endfor %}
   </ul>
+  {% endif %}
 
-  <h2>4. Verified Code Evidence</h2>
+  <h2>Verified Code Evidence</h2>
   <table>
     <thead><tr><th>ID</th><th>File &amp; Method</th><th>Role</th><th>Construct</th><th>Why It Matters</th><th>Stance</th></tr></thead>
     <tbody>
-      {% for ev in result.evidence %}
+      {% set ev_list = vm.evidence_sorted if vm and vm.evidence_sorted else result.evidence %}
+      {% for entry in ev_list %}
+      {% set ev = entry.item if vm and vm.evidence_sorted else entry %}
       <tr>
         <td>{{ ev.id }} ({{ 'verified' if ev.verified else 'unverified' }})</td>
         <td><code>{{ ev.file }}</code> ({{ ev.method }}:{{ ev.lines[0] if ev.lines else '?' }}-{{ ev.lines[-1] if ev.lines else '?' }})</td>
@@ -65,33 +128,40 @@
     </tbody>
   </table>
 
-  <h2>5. Historical Context &amp; Missing Information</h2>
+  <h2 class="page-break">Historical Context &amp; Missing Information</h2>
   <ul>
     {% for hc in result.historical_context %}
     <li><strong>{{ hc.case_id }}</strong> ({{ hc.historical_disposition }}) &rarr; <strong>{{ hc.relation }}</strong>: {{ hc.explanation }}</li>
     {% else %}<li>No relevant historical case.</li>{% endfor %}
   </ul>
-  <p>
-    <strong>Missing Code:</strong> {{ result.missing_information.code | join('; ') or 'None' }}<br>
-    <strong>Missing Config:</strong> {{ result.missing_information.configuration | join('; ') or 'None' }}<br>
-    <strong>Missing Dependency:</strong> {{ result.missing_information.dependency | join('; ') or 'None' }}<br>
-    <strong>Missing Runtime Context:</strong> {{ result.missing_information.runtime_context | join('; ') or 'None' }}
-  </p>
+  {% if vm and vm.missing_items_actionable %}
+  <ul>
+    {% for m in vm.missing_items_actionable %}
+    <li><strong>{{ m.category_label }}:</strong> {{ m.what_missing }} — <em>{{ m.team_question }}</em></li>
+    {% endfor %}
+  </ul>
+  {% endif %}
   {% endif %}
 
-  <h2>6. Human Review Disposition</h2>
+  <h2>Human Review Disposition</h2>
   {% if decision %}
   <p><strong>Reviewer:</strong> {{ decision.reviewer }} | <strong>Action:</strong> {{ decision.action.value }} | <strong>Final Disposition:</strong> {{ decision.final_disposition }} | <strong>Comment:</strong> {{ decision.comment or 'None' }} | <strong>At:</strong> {{ decision.decided_at }}</p>
   {% else %}
   <p>Pending human review (no automated closure).</p>
   {% endif %}
 
-  <h2>7. Audit Trail</h2>
+  <h2>Audit Trail</h2>
   <table>
-    <thead><tr><th>Timestamp</th><th>Actor</th><th>Event</th><th>Result Hash</th></tr></thead>
+    <thead><tr><th>Timestamp</th><th>Actor</th><th>Event</th><th>Details</th><th>Result Hash</th></tr></thead>
     <tbody>
       {% for a in audit_events %}
-      <tr><td>{{ a.ts }}</td><td>{{ a.actor }}</td><td>{{ a.event_type }}</td><td><code>{{ a.result_hash or '-' }}</code></td></tr>
+      <tr>
+        <td>{{ a.ts }}</td>
+        <td>{{ a.actor }}</td>
+        <td>{{ a.event_type }}</td>
+        <td><code>{{ a.details_json }}</code></td>
+        <td><code>{{ a.result_hash or '-' }}</code></td>
+      </tr>
       {% endfor %}
     </tbody>
   </table>

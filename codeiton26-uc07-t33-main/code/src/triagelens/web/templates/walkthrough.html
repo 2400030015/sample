@@ -2,399 +2,704 @@
 {% block title %}{{ finding.finding_id }} Walkthrough — TriageLens{% endblock %}
 {% block content %}
 
-<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;flex-wrap:wrap;gap:10px;">
-  <div>
-    <a href="/" style="font-size:13px;">&larr; Back to Findings Dashboard</a>
-    <h1 style="margin:4px 0 0;font-size:22px;">{{ finding.finding_id }} — {{ finding.cwe_name }}</h1>
-  </div>
-  <div style="display:flex;gap:8px;align-items:center;" class="no-print">
-    <button class="btn btn-primary" onclick="analyzeOne('{{ finding.finding_id }}', this)">
-      {% if result %}Re-analyze Vulnerability{% else %}Analyze Vulnerability{% endif %}
-    </button>
-    {% if result %}
-    <a class="btn" href="/api/findings/{{ finding.finding_id }}/report.html" target="_blank">Print / HTML Export</a>
-    <a class="btn" href="/api/findings/{{ finding.finding_id }}/report.md" download="{{ finding.finding_id }}-evidence.md">Export .md</a>
-    <a class="btn" href="/api/findings/{{ finding.finding_id }}/report.json" download="{{ finding.finding_id }}-evidence.json">Export .json</a>
-    {% endif %}
-  </div>
-</div>
+<div class="walkthrough-shell"
+     data-finding-id="{{ finding.finding_id }}"
+     data-recommendation="{{ result.recommendation.value if result else '' }}"
+     data-prev-id="{{ prev_finding_id or '' }}"
+     data-next-id="{{ next_finding_id or '' }}">
 
-<!-- 1. Vulnerability Metadata -->
-<div class="card">
-  <div class="card-title">
-    <span>1. Vulnerability Metadata &amp; Scanner Rule</span>
-    <span class="chip chip-neutral">{{ finding.status.value }}</span>
-  </div>
-  <div class="meta-grid">
-    <div class="meta-item"><label>Repository / App ID</label><div>{{ finding.repository_name }} ({{ finding.application_id or 'not provided' }})</div></div>
-    <div class="meta-item"><label>Branch / Commit</label><div>{{ finding.branch_name or 'not provided' }} · <code>{{ finding.commit_hash or 'not provided' }}</code></div></div>
-    <div class="meta-item"><label>Flagged Location</label><div><code>{{ finding.file_name }}</code> (lines {{ finding.start_line }}–{{ finding.end_line }})</div></div>
-    <div class="meta-item"><label>CWE</label><div>CWE-{{ finding.primary_cwe }} — {{ finding.cwe_name }}</div></div>
-    <div class="meta-item"><label>Scanner Rule / Severity</label><div><code>{{ finding.scanner_rule_id }}</code> · {{ finding.scanner_severity }} · confidence: <strong>{{ finding.scanner_confidence }}</strong></div></div>
-    <div class="meta-item"><label>Title / Version / Remediation</label><div>{{ finding.title or 'not provided' }} · v: {{ finding.affected_version or 'not provided' }} · rem: {{ finding.remediation or 'not provided' }}</div></div>
-  </div>
-  <div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border);">
-    <div><strong>Scanner Message:</strong> {{ finding.scanner_message }}</div>
-    {% if rule %}
-    <div style="margin-top:6px;"><strong>CWE Description:</strong> {{ rule.cwe_description }}</div>
-    <div style="margin-top:6px;"><strong>Confidence Level Meaning ({{ finding.scanner_confidence }}):</strong> {{ rule.confidence_levels.get(finding.scanner_confidence, 'not provided') }}</div>
-    <div style="margin-top:6px;"><strong>Rule Known Limitations:</strong>
-      <ul style="margin:4px 0 0 18px;padding:0;color:var(--muted);">
-        {% for lim in rule.known_limitations %}<li>{{ lim }}</li>{% endfor %}
-      </ul>
-    </div>
-    {% endif %}
-  </div>
-</div>
-
-<!-- 2. Application Context -->
-<div class="card">
-  <div class="card-title">
-    <span>2. Application Context (Synthetic Inventory)</span>
-    {% if not app_ctx.found %}<span class="chip chip-nme">Inventory Missing</span>{% else %}<span class="chip chip-neutral">{{ app_ctx.application_id }}</span>{% endif %}
-  </div>
-  {% if app_ctx.found %}
-  <div class="meta-grid">
-    <div class="meta-item"><label>Application Name / Type</label><div>{{ app_ctx.application_name }} ({{ app_ctx.app_type }})</div></div>
-    <div class="meta-item"><label>Internet Exposure</label><div>{{ app_ctx.internet_exposure }}</div></div>
-    <div class="meta-item"><label>Hosting Zone</label><div>{{ app_ctx.hosting_zone }}</div></div>
-    <div class="meta-item"><label>Tech Stack</label><div>{{ app_ctx.tech_stack }}</div></div>
-    <div class="meta-item"><label>Auth Pattern</label><div>{{ app_ctx.auth_pattern }}</div></div>
-    <div class="meta-item"><label>Data Classification</label><div><strong>{{ app_ctx.data_classification }}</strong></div></div>
-    <div class="meta-item"><label>Upstream / Downstream</label><div>Up: {{ app_ctx.upstream_dependencies | join(', ') or 'none' }} · Down: {{ app_ctx.downstream_dependencies | join(', ') or 'none' }}</div></div>
-  </div>
-  {% else %}
-  <div style="color:var(--muted)">No inventory context entry found for repository <code>{{ finding.repository_name }}</code>.</div>
-  {% endif %}
-</div>
-
-<!-- 3 & 4. Scanner Highlighted Code -->
-<div class="card">
-  <div class="card-title">
-    <span>3. Scanner Highlighted Code — <code>{{ finding.file_name }}</code> (lines {{ finding.start_line }}–{{ finding.end_line }})</span>
-    <button class="btn btn-sm btn-primary no-print" onclick="analyzeOne('{{ finding.finding_id }}', this)">Analyze</button>
-  </div>
-  {% if result and not result.scanner_location_verified %}
-  <div class="notice-banner">Warning: Scanner location could not be verified against a matching rule sink.</div>
-  {% endif %}
-  <div class="code-viewer">
-    {% for line in flagged_lines %}
-      {% set ln = loop.index %}
-      <div class="code-line {% if ln >= finding.start_line and ln <= finding.end_line %}hl{% endif %}">
-        <span class="code-ln">{{ ln }}</span><span class="code-src">{{ line }}</span>
+  <div class="wt-header">
+    <div>
+      <div class="wt-breadcrumb">
+        <a href="/">&larr; Back to Findings Dashboard</a>
+        <span class="wt-nav-arrows no-print">
+          {% if prev_finding_id %}
+          <a href="/findings/{{ prev_finding_id }}" class="btn btn-sm" title="Previous finding (shortcut: k)">&larr; Prev</a>
+          {% endif %}
+          {% if next_finding_id %}
+          <a href="/findings/{{ next_finding_id }}" class="btn btn-sm" title="Next finding (shortcut: j)">Next &rarr;</a>
+          {% endif %}
+        </span>
       </div>
-    {% else %}
-      <div style="padding:12px;color:var(--valid-fg)">Source file <code>{{ finding.file_name }}</code> could not be loaded from snapshot.</div>
-    {% endfor %}
-  </div>
-</div>
-
-{% if not result %}
-<div class="card" style="text-align:center;padding:28px;">
-  <p style="color:var(--muted);margin-bottom:12px;">This finding has not been analyzed yet. Click <strong>Analyze Vulnerability</strong> above to run the deterministic AST &amp; rule investigator.</p>
-  <button class="btn btn-primary" onclick="analyzeOne('{{ finding.finding_id }}', this)">Analyze Vulnerability</button>
-</div>
-{% else %}
-
-<!-- 5. Related Files Discovered -->
-<div class="card">
-  <div class="card-title"><span>5. Related Files Discovered ({{ result.related_files | length }})</span></div>
-  {% if result.related_files %}
-  <table>
-    <thead><tr><th>File</th><th>Discovery Reason</th><th>Inspect</th></tr></thead>
-    <tbody>
-      {% for rf in result.related_files %}
-      <tr>
-        <td><code>{{ rf.file }}</code></td>
-        <td>{{ rf.reason }}</td>
-        <td><button class="btn btn-sm" data-finding-id="{{ finding.finding_id }}" data-file="{{ rf.file }}" data-start="1" data-end="1" onclick="openEvidenceFromElem(this)">View File</button></td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-  {% else %}
-  <p style="color:var(--muted)">No additional related files discovered beyond the flagged file.</p>
-  {% endif %}
-  {% if result.distractor_files %}
-  <div style="margin-top:10px;font-size:12px;color:var(--muted);">
-    <strong>Inspected, not on execution path (distractors / context):</strong>
-    {% for df in result.distractor_files %}
-      <a href="javascript:void(0)" data-finding-id="{{ finding.finding_id }}" data-file="{{ df }}" data-start="1" data-end="1" onclick="openEvidenceFromElem(this)"><code>{{ df }}</code></a>{% if not loop.last %}, {% endif %}
-    {% endfor %}
-  </div>
-  {% endif %}
-</div>
-
-<!-- 6. Analysis Output -->
-<div class="card">
-  <div class="card-title">
-    <span>6. Analysis Output</span>
-    <span>
-      {% if result.recommendation.value == 'LIKELY_FALSE_POSITIVE' %}
-        <span class="chip chip-fp">LIKELY_FALSE_POSITIVE (Likely FP)</span>
-      {% elif result.recommendation.value == 'NEEDS_MORE_EVIDENCE' %}
-        <span class="chip chip-nme">NEEDS_MORE_EVIDENCE (Needs Manual Review)</span>
-      {% else %}
-        <span class="chip chip-valid">LIKELY_VALID_DEFECT (Likely Valid)</span>
+      <h1 class="wt-title">{{ finding.finding_id }} — CWE-{{ finding.primary_cwe }}: {{ finding.cwe_name }}</h1>
+    </div>
+    <div class="wt-actions no-print">
+      <button class="btn btn-primary" onclick="analyzeOne('{{ finding.finding_id }}', this)">
+        {% if result %}Re-analyze Vulnerability{% else %}Analyze Vulnerability{% endif %}
+      </button>
+      {% if result %}
+      <a class="btn" href="/api/findings/{{ finding.finding_id }}/report.html" target="_blank">Print / HTML Export</a>
+      <a class="btn" href="/api/findings/{{ finding.finding_id }}/report.md" download="{{ finding.finding_id }}-evidence.md">Export .md</a>
+      <a class="btn" href="/api/findings/{{ finding.finding_id }}/report.json" download="{{ finding.finding_id }}-evidence.json">Export .json</a>
       {% endif %}
-      <span class="chip chip-neutral">Confidence: {{ '%.2f'|format(result.confidence) }}</span>
-    </span>
+    </div>
   </div>
-  <p style="margin-top:0;">{{ result.technical_explanation }}</p>
-  {% if result.llm_narrative %}
-  <div style="padding:10px 12px;background:#0f172a;border:1px solid var(--border);border-radius:6px;margin-top:8px;">
-    <strong style="font-size:12px;color:var(--accent);">Optional LLM Narrative (Verified Claims Only):</strong>
-    <div style="margin-top:4px;">{{ result.llm_narrative }}</div>
-  </div>
-  {% endif %}
-  <div style="font-size:12px;color:var(--muted);margin-top:8px;">
-    <strong>Recommended Next Action:</strong> {{ result.recommended_next_action }}
-    · <code>config_hash={{ result.config_hash }}</code> · <code>result_hash={{ result.result_hash }}</code>
-  </div>
-</div>
 
-<!-- 7. Score Panel -->
-<div class="card">
-  <div class="card-title"><span>7. Scoring Breakdown</span></div>
-  <div class="notice-banner">
-    <strong>Scores are NOT approval.</strong> Thresholds: FP &ge; 75 &amp; Reference &ge; 65 (with zero contradictions) &rarr; LIKELY_FALSE_POSITIVE; FP &le; 30 &rarr; LIKELY_VALID_DEFECT; deciding gap or inconclusive &rarr; NEEDS_MORE_EVIDENCE.
-  </div>
-  <div class="scores-grid">
-    <div>
-      <div style="font-weight:600;margin-bottom:6px;">False Positive Confidence (0–100)</div>
-      <div class="gauge-box">
-        <div class="gauge-num">{{ result.fp_confidence.score }}</div>
-        <div class="gauge-bar-wrap">
-          <div class="gauge-bar" style="width:{{ result.fp_confidence.score }}%;background:{% if result.fp_confidence.score >= 75 %}#10b981{% elif result.fp_confidence.score <= 30 %}#ef4444{% else %}#f59e0b{% endif %}"></div>
+  <!-- Verdict Summary Card (Decision at a Glance) -->
+  <section id="sec-summary" class="wt-section">
+    {% if result %}
+    <div class="verdict-card verdict-{% if result.recommendation.value == 'LIKELY_FALSE_POSITIVE' %}fp{% elif result.recommendation.value == 'NEEDS_MORE_EVIDENCE' %}nme{% else %}valid{% endif %}">
+      <div class="verdict-top">
+        <div class="verdict-badge-col">
+          <div class="verdict-pill-row">
+            {% if result.recommendation.value == 'LIKELY_FALSE_POSITIVE' %}
+              <span class="verdict-badge verdict-badge-fp">LIKELY_FALSE_POSITIVE</span>
+            {% elif result.recommendation.value == 'NEEDS_MORE_EVIDENCE' %}
+              <span class="verdict-badge verdict-badge-nme">NEEDS_MORE_EVIDENCE</span>
+            {% else %}
+              <span class="verdict-badge verdict-badge-valid">LIKELY_VALID_DEFECT</span>
+            {% endif %}
+            <span class="verdict-subtitle">{{ vm.recommendation_subtitle }}</span>
+            <span class="chip chip-neutral">Confidence: {{ '%.2f'|format(result.confidence) }}</span>
+          </div>
+          <div class="verdict-why">
+            <span class="verdict-why-label">Why:</span>
+            <span>{{ vm.headline }}</span>
+          </div>
+        </div>
+
+        <div class="verdict-gauges-col">
+          <div class="mini-gauge">
+            <div class="mini-gauge-head">
+              <span>FP Confidence</span>
+              <strong>{{ result.fp_confidence.score }}/100</strong>
+            </div>
+            <div class="gauge-bar-wrap">
+              <div class="gauge-bar" style="width:{{ result.fp_confidence.score }}%;background:{% if result.fp_confidence.score >= 75 %}#10b981{% elif result.fp_confidence.score <= 30 %}#ef4444{% else %}#f59e0b{% endif %}"></div>
+            </div>
+          </div>
+          <div class="mini-gauge">
+            <div class="mini-gauge-head">
+              <span>Reference Score</span>
+              <strong>{{ result.reference_score.score }}/100</strong>
+            </div>
+            <div class="gauge-bar-wrap">
+              <div class="gauge-bar" style="width:{{ result.reference_score.score }}%;background:#38bdf8"></div>
+            </div>
+          </div>
         </div>
       </div>
-      <table>
-        <thead><tr><th>Factor</th><th>Ev.</th><th>Delta</th><th>Total</th></tr></thead>
-        <tbody>
-          {% for row in result.fp_confidence.breakdown %}
-          <tr>
-            <td>{{ row.factor }}</td>
-            <td>{{ row.evidence | join(', ') or '—' }}</td>
-            <td>{{ '%+d'|format(row.contribution) }}</td>
-            <td><strong>{{ row.running_total }}</strong></td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
 
-    <div>
-      <div style="font-weight:600;margin-bottom:6px;">Reference Completeness Score (0–100)</div>
-      <div class="gauge-box">
-        <div class="gauge-num">{{ result.reference_score.score }}</div>
-        <div class="gauge-bar-wrap">
-          <div class="gauge-bar" style="width:{{ result.reference_score.score }}%;background:#38bdf8"></div>
+      <div class="verdict-bottom">
+        <div class="verdict-status">
+          <span class="chip chip-neutral">{{ finding.status.value }}</span>
+          {% if decision %}
+            <span class="verdict-disp">
+              Final: <strong>{{ decision.final_disposition }}</strong>
+              {% if decision.final_disposition != result.recommendation.value %}
+                <span class="chip chip-nme">overridden</span>
+              {% endif %}
+              · {{ decision.action.value }} by <strong>{{ decision.reviewer }}</strong>
+              · <span class="rel-time" data-ts="{{ decision.decided_at }}" title="{{ decision.decided_at }} UTC">{{ decision.decided_at }}</span>
+            </span>
+          {% else %}
+            <span class="verdict-disp muted">Pending mandatory human sign-off (scores are advisory only)</span>
+          {% endif %}
+        </div>
+
+        <div class="verdict-quick-review no-print">
+          <button type="button" class="btn btn-sm btn-success" onclick="quickReviewAction('{{ finding.finding_id }}', 'ACCEPT')" title="Accept recommendation (shortcut: a)">Accept</button>
+          <button type="button" class="btn btn-sm btn-danger" onclick="focusOverrideSection()" title="Jump to Override controls (shortcut: o)">Override</button>
+          <button type="button" class="btn btn-sm btn-warn" onclick="quickReviewAction('{{ finding.finding_id }}', 'ESCALATE')">Needs Further Review</button>
         </div>
       </div>
-      <table>
-        <thead><tr><th>Factor</th><th>Ev.</th><th>Delta</th><th>Total</th></tr></thead>
-        <tbody>
-          {% for row in result.reference_score.breakdown %}
-          <tr>
-            <td>{{ row.factor }}</td>
-            <td>{{ row.evidence | join(', ') or '—' }}</td>
-            <td>{{ '%+d'|format(row.contribution) }}</td>
-            <td><strong>{{ row.running_total }}</strong></td>
-          </tr>
+      <div id="summaryReviewError" class="inline-error" hidden></div>
+    </div>
+    {% else %}
+    <div class="verdict-card verdict-unanalysed">
+      <div class="verdict-top">
+        <div>
+          <div class="verdict-pill-row">
+            <span class="chip chip-neutral">NOT_ANALYZED</span>
+            <strong>Not analysed yet</strong>
+          </div>
+          <p class="muted" style="margin:6px 0 0;">Run deterministic Tree-sitter AST, call-graph, and rule verification to evaluate this finding.</p>
+        </div>
+        <div class="no-print">
+          <button class="btn btn-primary" onclick="analyzeOne('{{ finding.finding_id }}', this)">Analyze Vulnerability</button>
+        </div>
+      </div>
+    </div>
+    {% endif %}
+  </section>
+
+  <div class="walkthrough-layout">
+    <!-- Sticky Section Navigation -->
+    <aside class="wt-sidebar no-print" aria-label="Section navigation">
+      <nav id="walkthroughNav" class="wt-nav">
+        <a href="#sec-summary" class="wt-nav-link active" data-target="sec-summary">Summary</a>
+        <a href="#sec-code" class="wt-nav-link" data-target="sec-code">Code</a>
+        {% if result %}
+        <a href="#sec-related" class="wt-nav-link" data-target="sec-related">Related files</a>
+        <a href="#sec-evidence" class="wt-nav-link" data-target="sec-evidence">Evidence</a>
+        <a href="#sec-scores" class="wt-nav-link" data-target="sec-scores">Scores</a>
+        <a href="#sec-path" class="wt-nav-link" data-target="sec-path">Path</a>
+        <a href="#sec-history" class="wt-nav-link" data-target="sec-history">History</a>
+        <a href="#sec-missing" class="wt-nav-link" data-target="sec-missing">Missing info</a>
+        <a href="#sec-review" class="wt-nav-link" data-target="sec-review">Review</a>
+        <a href="#sec-audit" class="wt-nav-link" data-target="sec-audit">Audit</a>
+        {% endif %}
+      </nav>
+      <div class="wt-shortcuts">
+        <div><code>a</code> Accept · <code>o</code> Override</div>
+        <div><code>j</code>/<code>k</code> Next / Prev finding</div>
+      </div>
+    </aside>
+
+    <div class="wt-main">
+      <!-- Vulnerability Metadata & Application Context -->
+      <section id="sec-metadata" class="wt-section card">
+        <div class="card-title">
+          <span>Vulnerability Metadata &amp; Scanner Rule</span>
+          <span class="chip chip-neutral">{{ finding.status.value }}</span>
+        </div>
+        <div class="meta-grid">
+          {% for mf in vm.metadata_fields %}
+          <div class="meta-item">
+            <label>{{ mf.label }}</label>
+            <div>{% if mf.get('code') %}<code>{{ mf.value }}</code>{% else %}{{ mf.value }}{% endif %}</div>
+          </div>
           {% endfor %}
-        </tbody>
-      </table>
+        </div>
+        <div class="meta-subblock">
+          <div><strong>Scanner Message:</strong> {{ finding.scanner_message }}</div>
+          {% if rule %}
+          <div style="margin-top:6px;"><strong>CWE Description:</strong> {{ rule.cwe_description }}</div>
+          {% if rule.confidence_levels.get(finding.scanner_confidence) %}
+          <div style="margin-top:6px;"><strong>Confidence Level Meaning ({{ finding.scanner_confidence }}):</strong> {{ rule.confidence_levels.get(finding.scanner_confidence) }}</div>
+          {% endif %}
+          {% if rule.known_limitations %}
+          <div style="margin-top:6px;"><strong>Rule Known Limitations:</strong>
+            <ul class="tight-list">
+              {% for lim in rule.known_limitations %}<li>{{ lim }}</li>{% endfor %}
+            </ul>
+          </div>
+          {% endif %}
+          {% endif %}
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-title">
+          <span>Application Context (Synthetic Inventory)</span>
+          {% if not app_ctx.found %}<span class="chip chip-nme">Inventory Missing</span>{% else %}<span class="chip chip-neutral">{{ app_ctx.application_id or '—' }}</span>{% endif %}
+        </div>
+        {% if app_ctx.found %}
+        <div class="meta-grid">
+          <div class="meta-item"><label>Application Name / Type</label><div>{{ app_ctx.application_name or '—' }}{% if app_ctx.app_type %} ({{ app_ctx.app_type }}){% endif %}</div></div>
+          {% if app_ctx.internet_exposure %}<div class="meta-item"><label>Internet Exposure</label><div>{{ app_ctx.internet_exposure }}</div></div>{% endif %}
+          {% if app_ctx.hosting_zone %}<div class="meta-item"><label>Hosting Zone</label><div>{{ app_ctx.hosting_zone }}</div></div>{% endif %}
+          {% if app_ctx.tech_stack %}<div class="meta-item"><label>Tech Stack</label><div>{{ app_ctx.tech_stack }}</div></div>{% endif %}
+          {% if app_ctx.auth_pattern %}<div class="meta-item"><label>Auth Pattern</label><div>{{ app_ctx.auth_pattern }}</div></div>{% endif %}
+          <div class="meta-item"><label>Data Classification</label><div><strong>{{ app_ctx.data_classification or '—' }}</strong></div></div>
+          {% if app_ctx.upstream_dependencies or app_ctx.downstream_dependencies %}
+          <div class="meta-item"><label>Upstream / Downstream</label><div>Up: {{ app_ctx.upstream_dependencies | join(', ') or 'none' }} · Down: {{ app_ctx.downstream_dependencies | join(', ') or 'none' }}</div></div>
+          {% endif %}
+        </div>
+        {% else %}
+        <div class="muted">No inventory context entry found for repository <code>{{ finding.repository_name }}</code>.</div>
+        {% endif %}
+      </section>
+
+      <!-- Highlighted Code -->
+      <section id="sec-code" class="wt-section card">
+        <div class="card-title">
+          <span>Scanner Highlighted Code — <code>{{ finding.file_name }}</code> (lines {{ finding.start_line }}–{{ finding.end_line }})</span>
+          <button class="btn btn-sm btn-primary no-print" onclick="analyzeOne('{{ finding.finding_id }}', this)">Analyze</button>
+        </div>
+        {% if result and not result.scanner_location_verified %}
+        <div class="notice-banner">Warning: Scanner location could not be verified against a matching rule sink.</div>
+        {% endif %}
+        <div id="primaryCodeViewer" class="code-viewer">
+          {% for line in flagged_lines %}
+            {% set ln = loop.index %}
+            <div class="code-line {% if ln >= finding.start_line and ln <= finding.end_line %}hl{% endif %}">
+              <span class="code-ln">{{ ln }}</span><span class="code-src">{{ line }}</span>
+            </div>
+          {% else %}
+            <div style="padding:12px;color:var(--valid-fg)">Source file <code>{{ finding.file_name }}</code> could not be loaded from snapshot.</div>
+          {% endfor %}
+        </div>
+      </section>
+
+      {% if result %}
+
+      <!-- Related Files Discovered -->
+      <section id="sec-related" class="wt-section card">
+        <div class="card-title"><span>Related Files Discovered ({{ result.related_files | length }})</span></div>
+        {% if result.related_files %}
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th>File</th><th>Discovery Reason</th><th>Inspect</th></tr></thead>
+            <tbody>
+              {% for rf in result.related_files %}
+              <tr>
+                <td class="nowrap"><code>{{ rf.file }}</code></td>
+                <td>{{ rf.reason }}</td>
+                <td class="nowrap"><button class="btn btn-sm" data-finding-id="{{ finding.finding_id }}" data-file="{{ rf.file }}" data-start="1" data-end="1" onclick="openEvidenceFromElem(this)">View File</button></td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% else %}
+        <p class="muted">No additional related files discovered beyond the flagged file.</p>
+        {% endif %}
+        {% if result.distractor_files %}
+        <div style="margin-top:10px;font-size:12px;color:var(--muted);">
+          <strong>Inspected, not on execution path (distractors / context):</strong>
+          {% for df in result.distractor_files %}
+            <a href="javascript:void(0)" data-finding-id="{{ finding.finding_id }}" data-file="{{ df }}" data-start="1" data-end="1" onclick="openEvidenceFromElem(this)"><code>{{ df }}</code></a>{% if not loop.last %}, {% endif %}
+          {% endfor %}
+        </div>
+        {% endif %}
+      </section>
+
+      <!-- Analysis Output (Plain English + Collapsed Technical Details) -->
+      <section id="sec-analysis" class="wt-section card">
+        <div class="card-title">
+          <span>Analysis Output</span>
+          <span>
+            {% if result.recommendation.value == 'LIKELY_FALSE_POSITIVE' %}
+              <span class="chip chip-fp">LIKELY_FALSE_POSITIVE ({{ vm.recommendation_subtitle }})</span>
+            {% elif result.recommendation.value == 'NEEDS_MORE_EVIDENCE' %}
+              <span class="chip chip-nme">NEEDS_MORE_EVIDENCE ({{ vm.recommendation_subtitle }})</span>
+            {% else %}
+              <span class="chip chip-valid">LIKELY_VALID_DEFECT ({{ vm.recommendation_subtitle }})</span>
+            {% endif %}
+            <span class="chip chip-neutral">Confidence: {{ '%.2f'|format(result.confidence) }}</span>
+          </span>
+        </div>
+
+        <div class="plain-analysis-list">
+          <div><strong>What the scanner saw:</strong> {{ vm.plain_summary.scanner_saw }}</div>
+          <div><strong>What the code does:</strong> {{ vm.plain_summary.code_behavior }}</div>
+          <div><strong>Deciding fact:</strong> {{ vm.plain_summary.deciding_fact }}</div>
+          <div><strong>Recommended next action:</strong> {{ vm.plain_summary.next_action }}</div>
+        </div>
+
+        {% if result.llm_narrative %}
+        <div class="llm-narrative-box">
+          <strong style="font-size:12px;color:var(--accent);">Optional LLM Narrative (Verified Claims Only):</strong>
+          <div style="margin-top:4px;">{{ result.llm_narrative }}</div>
+        </div>
+        {% endif %}
+
+        <details class="tech-details">
+          <summary>Technical details (rule IDs, internal codes &amp; hashes)</summary>
+          <div class="tech-details-body">
+            <div>
+              <strong>Evaluated Rules:</strong>
+              {% for ritem in vm.technical_details.rule_ids %}
+                <span class="chip chip-neutral code-tip" title="{{ ritem.tip or ritem.code }}">{{ ritem.code }} ?</span>
+              {% endfor %}
+            </div>
+            {% if vm.technical_details.contradictions %}
+            <div>
+              <strong>Contradictions:</strong>
+              {% for c in vm.technical_details.contradictions %}
+                <span class="chip chip-valid code-tip" title="{{ c.tip or c.code }}">{{ c.code }} ?</span>
+                <span class="muted" style="font-size:12px;">{{ c.tip }}</span>
+              {% endfor %}
+            </div>
+            {% endif %}
+            {% if vm.technical_details.evidence_gaps %}
+            <div>
+              <strong>Evidence Gaps:</strong>
+              {% for g in vm.technical_details.evidence_gaps %}
+                <span class="chip chip-nme code-tip" title="{{ g.tip or g.code }}">{{ g.code }} ?</span>
+                <span class="muted" style="font-size:12px;">{{ g.tip }}</span>
+              {% endfor %}
+            </div>
+            {% endif %}
+            <div class="muted" style="font-size:12px;">
+              <code>config_hash={{ vm.technical_details.config_hash }}</code> ·
+              <code>result_hash={{ vm.technical_details.result_hash }}</code>
+            </div>
+          </div>
+        </details>
+      </section>
+
+      <!-- Score Panel -->
+      <section id="sec-scores" class="wt-section card">
+        <div class="card-title"><span>Scoring Breakdown</span></div>
+        <div class="notice-banner">
+          <strong>Scores are NOT approval.</strong> Thresholds: FP &ge; 75 &amp; Reference &ge; 65 (with zero contradictions) &rarr; LIKELY_FALSE_POSITIVE; FP &le; 30 &rarr; LIKELY_VALID_DEFECT; deciding gap or inconclusive &rarr; NEEDS_MORE_EVIDENCE.
+        </div>
+        <div class="scores-grid">
+          <div>
+            <div style="font-weight:600;margin-bottom:6px;">False Positive Confidence (0–100)</div>
+            <div class="gauge-box">
+              <div class="gauge-num">{{ result.fp_confidence.score }}</div>
+              <div class="gauge-bar-wrap">
+                <div class="gauge-bar" style="width:{{ result.fp_confidence.score }}%;background:{% if result.fp_confidence.score >= 75 %}#10b981{% elif result.fp_confidence.score <= 30 %}#ef4444{% else %}#f59e0b{% endif %}"></div>
+              </div>
+            </div>
+            <div class="table-scroll">
+              <table>
+                <thead><tr><th>Factor</th><th>Ev.</th><th>Delta</th><th>Total</th></tr></thead>
+                <tbody>
+                  {% for row in result.fp_confidence.breakdown %}
+                  <tr>
+                    <td>{{ row.factor }}</td>
+                    <td>{{ row.evidence | join(', ') or '—' }}</td>
+                    <td class="nowrap">{{ '%+d'|format(row.contribution) }}</td>
+                    <td><strong>{{ row.running_total }}</strong></td>
+                  </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div>
+            <div style="font-weight:600;margin-bottom:6px;">Reference Completeness Score (0–100)</div>
+            <div class="gauge-box">
+              <div class="gauge-num">{{ result.reference_score.score }}</div>
+              <div class="gauge-bar-wrap">
+                <div class="gauge-bar" style="width:{{ result.reference_score.score }}%;background:#38bdf8"></div>
+              </div>
+            </div>
+            <div class="table-scroll">
+              <table>
+                <thead><tr><th>Factor</th><th>Ev.</th><th>Delta</th><th>Total</th></tr></thead>
+                <tbody>
+                  {% for row in result.reference_score.breakdown %}
+                  <tr>
+                    <td>{{ row.factor }}</td>
+                    <td>{{ row.evidence | join(', ') or '—' }}</td>
+                    <td class="nowrap">{{ '%+d'|format(row.contribution) }}</td>
+                    <td><strong>{{ row.running_total }}</strong></td>
+                  </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Code Evidence Table (Grouped & Sorted by Stance) -->
+      <section id="sec-evidence" class="wt-section card">
+        <div class="card-title">
+          <span>Code Evidence (Click any row to inspect lines)</span>
+          <div class="filter-chips no-print" id="evidenceFilterBar">
+            <button type="button" class="filter-chip active" data-stance="all" onclick="filterEvidence('all', this)">All ({{ vm.evidence_counts.all }})</button>
+            <button type="button" class="filter-chip" data-stance="contradicts" onclick="filterEvidence('contradicts', this)">Contradicts ({{ vm.evidence_counts.contradicts }})</button>
+            <button type="button" class="filter-chip" data-stance="supports" onclick="filterEvidence('supports', this)">Supports ({{ vm.evidence_counts.supports }})</button>
+            {% if vm.evidence_counts.needs > 0 %}
+            <button type="button" class="filter-chip" data-stance="needs" onclick="filterEvidence('needs', this)">Needs Info ({{ vm.evidence_counts.needs }})</button>
+            {% endif %}
+            <button type="button" class="filter-chip" data-stance="neutral" onclick="filterEvidence('neutral', this)">Neutral ({{ vm.evidence_counts.neutral }})</button>
+          </div>
+        </div>
+        <div class="table-scroll">
+          <table id="evidenceTable">
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>File &amp; Method / Lines</th>
+                <th>Evidence Role</th>
+                <th>Code Construct</th>
+                <th>Relationship To Finding</th>
+                <th>Why It Matters</th>
+                <th>Stance</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for entry in vm.evidence_sorted %}
+              {% set ev = entry.item %}
+              <tr class="clickable-row ev-row ev-row-{{ entry.stance_group }}"
+                  data-stance="{{ entry.stance_group }}"
+                  data-finding-id="{{ finding.finding_id }}"
+                  data-file="{{ ev.file }}"
+                  data-start="{{ ev.lines[0] if ev.lines else 1 }}"
+                  data-end="{{ ev.lines[-1] if ev.lines else 1 }}"
+                  onclick="openEvidenceFromElem(this)">
+                <td class="nowrap">
+                  <strong>{{ ev.id }}</strong>
+                  {% if entry.is_deciding %}<span class="deciding-badge" title="Deciding evidence highlighted in summary">&#9733; deciding</span>{% endif %}
+                  {% if ev.verified %}<div style="font-size:10px;color:var(--fp-fg);">VERIFIED</div>{% else %}<div style="font-size:10px;color:var(--valid-fg);">UNVERIFIED</div>{% endif %}
+                </td>
+                <td><code>{{ ev.file }}</code><br><span style="font-size:12px;color:var(--muted)">{{ ev.method or '-' }} : {{ ev.lines[0] if ev.lines else '?' }}-{{ ev.lines[-1] if ev.lines else '?' }}</span></td>
+                <td class="nowrap"><span class="chip chip-neutral">{{ ev.role.value }}</span></td>
+                <td><code>{{ ev.construct }}</code></td>
+                <td>{{ ev.relationship }}</td>
+                <td>{{ ev.why_it_matters }}</td>
+                <td class="nowrap">
+                  {% if ev.stance.value == 'SUPPORTS_FP' %}<span class="chip chip-fp">SUPPORTS_FP</span>
+                  {% elif ev.stance.value == 'CONTRADICTS_FP' %}<span class="chip chip-valid">CONTRADICTS_FP</span>
+                  {% elif ev.stance.value == 'NEEDS_EVIDENCE' %}<span class="chip chip-nme">NEEDS_EVIDENCE</span>
+                  {% else %}<span class="chip chip-neutral">NEUTRAL</span>{% endif %}
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Rule Evaluation Results -->
+      <section class="card">
+        <div class="card-title"><span>Rule Evaluation Results</span></div>
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th>Rule ID</th><th>Family</th><th>Matched</th><th>Evidence</th><th>Contradicting / Gaps</th><th>Assumptions &amp; Summary</th></tr></thead>
+            <tbody>
+              {% for rr in result.rule_results %}
+              <tr>
+                <td class="nowrap">
+                  <code class="code-tip" title="{{ vm.code_legend.get(rr.rule_id, '') }}">{{ rr.rule_id }}</code>
+                </td>
+                <td>{{ rr.family }}</td>
+                <td class="nowrap">
+                  {% if rr.matched %}<span class="chip chip-fp">MATCHED</span>
+                  {% elif rr.partial %}<span class="chip chip-nme">PARTIAL</span>
+                  {% else %}<span class="chip chip-valid">NOT_MATCHED</span>{% endif %}
+                </td>
+                <td>{{ rr.evidence | join(', ') or '—' }}</td>
+                <td>
+                  {% set cg = rr.contradicting + rr.gaps %}
+                  {% if cg %}
+                    {% for code in cg %}
+                      <span class="chip {% if code.startswith('CD-') %}chip-valid{% else %}chip-nme{% endif %} code-tip" title="{{ vm.code_legend.get(code, '') }}">{{ code }} ?</span>
+                    {% endfor %}
+                  {% else %}—{% endif %}
+                </td>
+                <td>
+                  <div>{{ rr.summary }}</div>
+                  {% if rr.assumptions %}<div style="font-size:11px;color:var(--muted);margin-top:3px;">Assumptions: {{ rr.assumptions | join(' ') }}</div>{% endif %}
+                </td>
+              </tr>
+              {% else %}
+              <tr><td colspan="6" class="muted">No rule evaluation entries recorded.</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Execution Path Visualization (Control Nodes, Missing Guards & Conditional Forks) -->
+      <section id="sec-path" class="wt-section card">
+        <div class="card-title"><span>Execution Path Visualization</span></div>
+        {% if vm.path_views %}
+          {% for pv in vm.path_views %}
+          <div class="path-card path-card-{{ pv.status_class }}">
+            <div class="path-card-head">
+              <strong>Path {{ pv.index }}</strong>
+              <span class="chip chip-{{ pv.status_class }}">{{ pv.status }}</span>
+            </div>
+            <div class="path-flow">
+              {% for node in pv.nodes %}
+                <button type="button"
+                        class="path-node kind-{{ node.kind }}"
+                        data-finding-id="{{ finding.finding_id }}"
+                        data-file="{{ node.file }}"
+                        data-start="{{ node.lines[0] if node.lines else 1 }}"
+                        data-end="{{ node.lines[-1] if node.lines else 1 }}"
+                        onclick="openEvidenceFromElem(this)"
+                        title="Inspect {{ node.file }}:{{ node.lines[0] }}-{{ node.lines[-1] }}">
+                  <span class="path-node-title">
+                    {% if node.kind == 'control' %}&#x1F6E1; {% elif node.kind == 'missing' %}&#x26A0; {% elif node.kind == 'condition' %}? {% endif %}{{ node.label }}{% if node.kind == 'sink' %} &#x2691;{% endif %}
+                  </span>
+                  <span class="path-node-sub">{{ node.file }}:{{ node.lines[0] }}{% if node.sublabel %} · {{ node.sublabel }}{% endif %}</span>
+                </button>
+                {% if not loop.last %}<span class="path-arrow">&rarr;</span>{% endif %}
+              {% endfor %}
+            </div>
+
+            {% if pv.fork %}
+            <div class="fork-box">
+              <div class="fork-header">
+                <span class="fork-diamond">&#x25C7; Conditional Switch: <code>{{ pv.fork.property_name }}</code></span>
+                <span class="chip chip-nme">actual value: {{ pv.fork.actual_value }}</span>
+              </div>
+              <div class="fork-branches">
+                {% for b in pv.fork.branches %}
+                <button type="button"
+                        class="fork-branch fork-branch-{{ b.status_kind }}"
+                        data-finding-id="{{ finding.finding_id }}"
+                        data-file="{{ b.file }}"
+                        data-start="{{ b.lines[0] if b.lines else 1 }}"
+                        data-end="{{ b.lines[-1] if b.lines else 1 }}"
+                        onclick="openEvidenceFromElem(this)">
+                  <div class="fork-cond"><code>{{ b.condition_label }}</code></div>
+                  <div class="fork-arrow">&rarr; {{ b.effect }}</div>
+                  <div class="fork-loc">{{ b.file }}:{{ b.lines[0] }}-{{ b.lines[-1] }}</div>
+                </button>
+                {% endfor %}
+              </div>
+            </div>
+            {% endif %}
+          </div>
+          {% endfor %}
+        {% else %}
+          <div class="muted">No controller/entry-point path traced (e.g., configuration bean or unreachable code).</div>
+        {% endif %}
+      </section>
+
+      <!-- Historical Context -->
+      <section id="sec-history" class="wt-section card">
+        <div class="card-title"><span>Historical Context Comparison (Context Only, Never Copied)</span></div>
+        {% if vm.historical_views %}
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th>Historical Case</th><th>Similarity</th><th>Past Disposition</th><th>Relevant Pattern</th><th>Relation &amp; Why</th></tr></thead>
+            <tbody>
+              {% for hc in vm.historical_views %}
+              <tr>
+                <td class="nowrap"><strong>{{ hc.case_id }}</strong></td>
+                <td>{{ hc.similarity }}</td>
+                <td class="nowrap"><span class="chip chip-neutral">{{ hc.historical_disposition }}</span></td>
+                <td>{{ hc.relevant_pattern }}</td>
+                <td>
+                  {% if hc.relation == 'SUPPORTS' %}<span class="chip chip-fp">SUPPORTS</span>
+                  {% elif hc.relation == 'CONTRASTS' %}<span class="chip chip-valid">CONTRASTS</span>
+                  {% else %}<span class="chip chip-neutral">NOT_APPLICABLE</span>{% endif %}
+                  <div style="margin-top:4px;font-size:12.5px;">
+                    {{ hc.explanation_plain }}
+                    {% for tag in hc.code_tags %}
+                      <span class="code-muted-tag code-tip" title="{{ tag.tip or tag.code }}">{{ tag.code }}</span>
+                    {% endfor %}
+                  </div>
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% else %}
+        <div class="muted">No relevant historical case found for CWE-{{ finding.primary_cwe }}.</div>
+        {% endif %}
+      </section>
+
+      <!-- Actionable Missing Information -->
+      <section id="sec-missing" class="wt-section card">
+        <div class="card-title"><span>Missing Information &amp; Actionable Follow-up</span></div>
+        {% if vm.missing_items_actionable %}
+        <div class="missing-grid">
+          {% for m in vm.missing_items_actionable %}
+          <div class="missing-card">
+            <div class="missing-card-head">
+              <span class="chip chip-nme">{{ m.category_label }}</span>
+            </div>
+            <div class="missing-field"><strong>What is missing:</strong> {{ m.what_missing }}</div>
+            <div class="missing-field"><strong>Why it decides the outcome:</strong> {{ m.why_decides }}</div>
+            <div class="missing-field"><strong>Possible values / outcomes:</strong> {{ m.possible_outcomes }}</div>
+            <div class="missing-question-box">
+              <div class="missing-q-label">Question for App Team</div>
+              <div class="missing-q-row">
+                <span class="missing-q-text">{{ m.team_question }}</span>
+                <button type="button" class="btn btn-sm no-print" data-copy-text="{{ m.team_question }}" onclick="copyQuestionText(this)">Copy</button>
+              </div>
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+        {% else %}
+        <div class="muted">All required code, configuration, and dependency artifacts are present in the snapshot.</div>
+        {% endif %}
+      </section>
+
+      <!-- Human Review Controls (Safe Override Default) -->
+      <section id="sec-review" class="wt-section card no-print">
+        <div class="card-title">
+          <span>Human Review Controls (Mandatory Human Sign-off)</span>
+          {% if decision %}<span class="chip chip-fp">Final Disposition: {{ decision.final_disposition }} (by {{ decision.reviewer }})</span>{% endif %}
+        </div>
+        <div class="review-form-grid">
+          <div>
+            <label class="field-label">Reviewer Name *</label>
+            <input id="reviewerInput" type="text" placeholder="e.g. Amrutha T." value="{{ decision.reviewer if decision else '' }}" oninput="clearReviewError(); updateOverrideButtonState()">
+          </div>
+          <div>
+            <label class="field-label">Override Outcome (if overriding)</label>
+            <select id="overrideSelect" onchange="updateOverrideButtonState(); clearReviewError()">
+              <option value="" selected>Select outcome…</option>
+              {% for opt, lbl in [('LIKELY_FALSE_POSITIVE', 'LIKELY_FALSE_POSITIVE (Likely FP)'), ('NEEDS_MORE_EVIDENCE', 'NEEDS_MORE_EVIDENCE (Needs manual review)'), ('LIKELY_VALID_DEFECT', 'LIKELY_VALID_DEFECT (Likely valid)')] %}
+                {% if opt != result.recommendation.value %}
+                <option value="{{ opt }}">{{ lbl }}</option>
+                {% endif %}
+              {% endfor %}
+            </select>
+          </div>
+        </div>
+        <div style="margin-bottom:12px;">
+          <label class="field-label">Reviewer Comment (mandatory for Override)</label>
+          <textarea id="commentInput" rows="2" placeholder="Document verification rationale or override justification..." oninput="updateOverrideButtonState(); clearReviewError()">{{ decision.comment if decision else '' }}</textarea>
+        </div>
+        <div style="margin-bottom:12px;">
+          <label class="field-label">Editable Explanation (optional)</label>
+          <textarea id="editedExplanationInput" rows="2">{{ decision.edited_explanation if decision and decision.edited_explanation else vm.plain_summary.deciding_fact }}</textarea>
+        </div>
+        <div id="reviewError" class="inline-error" hidden></div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+          <button type="button" class="btn btn-success" onclick="submitReview('{{ finding.finding_id }}', 'ACCEPT')">Accept Recommendation</button>
+          <button id="overrideSubmitBtn" type="button" class="btn btn-danger" disabled onclick="submitReview('{{ finding.finding_id }}', 'OVERRIDE')" title="Choose an override outcome and enter a justification comment first">Override Recommendation</button>
+          <button type="button" class="btn btn-warn" onclick="submitReview('{{ finding.finding_id }}', 'ESCALATE')">Needs Further Review</button>
+        </div>
+      </section>
+
+      <!-- Readable Audit Trail -->
+      <section id="sec-audit" class="wt-section card">
+        <div class="card-title"><span>Append-Only Audit Trail (Newest First)</span></div>
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th>When</th><th>Actor</th><th>Event Type</th><th>Details</th><th>Result Hash</th></tr></thead>
+            <tbody>
+              {% for ev in vm.audit_views %}
+              <tr>
+                <td class="nowrap">
+                  <span class="rel-time" data-ts="{{ ev.ts }}" title="{{ ev.ts }} UTC">{{ ev.ts_relative }}</span>
+                  <div class="muted" style="font-size:11px;">{{ ev.ts }}</div>
+                </td>
+                <td class="nowrap">{{ ev.actor }}</td>
+                <td class="nowrap"><span class="chip chip-neutral">{{ ev.event_type }}</span></td>
+                <td>
+                  <div>{{ ev.summary }}</div>
+                  <details class="raw-json-toggle">
+                    <summary>raw</summary>
+                    <pre class="raw-json-pre">{{ ev.details_pretty }}</pre>
+                  </details>
+                </td>
+                <td class="nowrap"><code>{{ ev.result_hash or '—' }}</code></td>
+              </tr>
+              {% else %}
+              <tr><td colspan="5" class="muted">No audit events recorded yet.</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {% endif %}
     </div>
   </div>
 </div>
-
-<!-- 8. Code Evidence Table -->
-<div class="card">
-  <div class="card-title"><span>8. Code Evidence (Click any row to inspect lines)</span></div>
-  <table>
-    <thead>
-      <tr>
-        <th>ID</th>
-        <th>File &amp; Method / Lines</th>
-        <th>Evidence Role</th>
-        <th>Code Construct</th>
-        <th>Relationship To Finding</th>
-        <th>Why It Matters</th>
-        <th>Stance</th>
-      </tr>
-    </thead>
-    <tbody>
-      {% for ev in result.evidence %}
-      <tr class="clickable-row" data-finding-id="{{ finding.finding_id }}" data-file="{{ ev.file }}" data-start="{{ ev.lines[0] if ev.lines else 1 }}" data-end="{{ ev.lines[-1] if ev.lines else 1 }}" onclick="openEvidenceFromElem(this)">
-        <td><strong>{{ ev.id }}</strong>{% if ev.verified %}<div style="font-size:10px;color:var(--fp-fg);">VERIFIED</div>{% else %}<div style="font-size:10px;color:var(--valid-fg);">UNVERIFIED</div>{% endif %}</td>
-        <td><code>{{ ev.file }}</code><br><span style="font-size:12px;color:var(--muted)">{{ ev.method or '-' }} : {{ ev.lines[0] if ev.lines else '?' }}-{{ ev.lines[-1] if ev.lines else '?' }}</span></td>
-        <td><span class="chip chip-neutral">{{ ev.role.value }}</span></td>
-        <td><code>{{ ev.construct }}</code></td>
-        <td>{{ ev.relationship }}</td>
-        <td>{{ ev.why_it_matters }}</td>
-        <td>
-          {% if ev.stance.value == 'SUPPORTS_FP' %}<span class="chip chip-fp">SUPPORTS_FP</span>
-          {% elif ev.stance.value == 'CONTRADICTS_FP' %}<span class="chip chip-valid">CONTRADICTS_FP</span>
-          {% elif ev.stance.value == 'NEEDS_EVIDENCE' %}<span class="chip chip-nme">NEEDS_EVIDENCE</span>
-          {% else %}<span class="chip chip-neutral">NEUTRAL</span>{% endif %}
-        </td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-</div>
-
-<!-- 9. Rule Results -->
-<div class="card">
-  <div class="card-title"><span>9. Rule Evaluation Results</span></div>
-  <table>
-    <thead><tr><th>Rule ID</th><th>Family</th><th>Matched</th><th>Evidence</th><th>Contradicting / Gaps</th><th>Assumptions &amp; Summary</th></tr></thead>
-    <tbody>
-      {% for rr in result.rule_results %}
-      <tr>
-        <td><code>{{ rr.rule_id }}</code></td>
-        <td>{{ rr.family }}</td>
-        <td>
-          {% if rr.matched %}<span class="chip chip-fp">MATCHED</span>
-          {% elif rr.partial %}<span class="chip chip-nme">PARTIAL</span>
-          {% else %}<span class="chip chip-valid">NOT_MATCHED</span>{% endif %}
-        </td>
-        <td>{{ rr.evidence | join(', ') or '—' }}</td>
-        <td>{{ (rr.contradicting + rr.gaps) | join(', ') or '—' }}</td>
-        <td>
-          <div>{{ rr.summary }}</div>
-          {% if rr.assumptions %}<div style="font-size:11px;color:var(--muted);margin-top:3px;">Assumptions: {{ rr.assumptions | join(' ') }}</div>{% endif %}
-        </td>
-      </tr>
-      {% else %}
-      <tr><td colspan="6" style="color:var(--muted)">No rule evaluation entries recorded.</td></tr>
-      {% endfor %}
-    </tbody>
-  </table>
-</div>
-
-<!-- 10. Execution Path Visualization -->
-<div class="card">
-  <div class="card-title"><span>10. Execution Path Visualization</span></div>
-  {% if result.execution_paths %}
-    {% for path in result.execution_paths %}
-    <div class="path-flow">
-      {% for node in path %}
-        <span class="path-node {% if loop.last %}sink{% endif %}">{{ node }}{% if loop.last %} ⚑{% endif %}</span>
-        {% if not loop.last %}<span class="path-arrow">&rarr;</span>{% endif %}
-      {% endfor %}
-    </div>
-    {% endfor %}
-  {% else %}
-    <div style="color:var(--muted)">No controller/entry-point path traced (e.g., configuration bean or unreachable code).</div>
-  {% endif %}
-</div>
-
-<!-- 11. Historical Context -->
-<div class="card">
-  <div class="card-title"><span>11. Historical Context Comparison (Context Only, Never Copied)</span></div>
-  {% if result.historical_context %}
-  <table>
-    <thead><tr><th>Historical Case</th><th>Similarity</th><th>Past Disposition</th><th>Relevant Pattern</th><th>Relation &amp; Why</th></tr></thead>
-    <tbody>
-      {% for hc in result.historical_context %}
-      <tr>
-        <td><strong>{{ hc.case_id }}</strong></td>
-        <td>{{ hc.similarity }}</td>
-        <td><span class="chip chip-neutral">{{ hc.historical_disposition }}</span></td>
-        <td>{{ hc.relevant_pattern }}</td>
-        <td>
-          {% if hc.relation == 'SUPPORTS' %}<span class="chip chip-fp">SUPPORTS</span>
-          {% elif hc.relation == 'CONTRASTS' %}<span class="chip chip-valid">CONTRASTS</span>
-          {% else %}<span class="chip chip-neutral">NOT_APPLICABLE</span>{% endif %}
-          <div style="margin-top:4px;font-size:12px;">{{ hc.explanation }}</div>
-        </td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-  {% else %}
-  <div style="color:var(--muted)">No relevant historical case found for CWE-{{ finding.primary_cwe }}.</div>
-  {% endif %}
-</div>
-
-<!-- 12. Missing Information -->
-<div class="card">
-  <div class="card-title"><span>12. Missing Information &amp; Evidence Gaps</span></div>
-  <div class="meta-grid">
-    <div class="meta-item"><label>Missing Code</label><div>{{ result.missing_information.code | join('; ') or 'None' }}</div></div>
-    <div class="meta-item"><label>Missing Configuration</label><div>{{ result.missing_information.configuration | join('; ') or 'None' }}</div></div>
-    <div class="meta-item"><label>Missing Dependency</label><div>{{ result.missing_information.dependency | join('; ') or 'None' }}</div></div>
-    <div class="meta-item"><label>Missing Runtime Context</label><div>{{ result.missing_information.runtime_context | join('; ') or 'None' }}</div></div>
-  </div>
-</div>
-
-<!-- 13. Human Review Controls -->
-<div class="card no-print">
-  <div class="card-title">
-    <span>13. Human Review Controls (Mandatory Human Sign-off)</span>
-    {% if decision %}<span class="chip chip-fp">Final Disposition: {{ decision.final_disposition }} (by {{ decision.reviewer }})</span>{% endif %}
-  </div>
-  <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:12px;">
-    <div>
-      <label style="display:block;font-size:12px;color:var(--muted);margin-bottom:4px;">Reviewer Name *</label>
-      <input id="reviewerInput" type="text" placeholder="e.g. Amrutha T." value="{{ decision.reviewer if decision else '' }}" style="width:100%;">
-    </div>
-    <div>
-      <label style="display:block;font-size:12px;color:var(--muted);margin-bottom:4px;">Override Outcome (if overriding)</label>
-      <select id="overrideSelect" style="width:100%;">
-        {% for opt in ['LIKELY_FALSE_POSITIVE', 'NEEDS_MORE_EVIDENCE', 'LIKELY_VALID_DEFECT'] %}
-        <option value="{{ opt }}" {% if decision and decision.final_disposition == opt %}selected{% endif %}>{{ opt }}</option>
-        {% endfor %}
-      </select>
-    </div>
-  </div>
-  <div style="margin-bottom:12px;">
-    <label style="display:block;font-size:12px;color:var(--muted);margin-bottom:4px;">Reviewer Comment (mandatory for Override)</label>
-    <textarea id="commentInput" rows="2" placeholder="Document verification rationale or override justification...">{{ decision.comment if decision else '' }}</textarea>
-  </div>
-  <div style="margin-bottom:12px;">
-    <label style="display:block;font-size:12px;color:var(--muted);margin-bottom:4px;">Editable Explanation (optional)</label>
-    <textarea id="editedExplanationInput" rows="2">{{ decision.edited_explanation if decision and decision.edited_explanation else result.technical_explanation }}</textarea>
-  </div>
-  <div style="display:flex;gap:10px;flex-wrap:wrap;">
-    <button class="btn btn-success" onclick="submitReview('{{ finding.finding_id }}', 'ACCEPT')">Accept Recommendation</button>
-    <button class="btn btn-danger" onclick="submitReview('{{ finding.finding_id }}', 'OVERRIDE')">Override Recommendation</button>
-    <button class="btn btn-warn" onclick="submitReview('{{ finding.finding_id }}', 'ESCALATE')">Needs Further Review</button>
-  </div>
-</div>
-
-<!-- 14. Audit Trail -->
-<div class="card">
-  <div class="card-title"><span>14. Append-Only Audit Trail</span></div>
-  <table>
-    <thead><tr><th>Timestamp (UTC)</th><th>Actor</th><th>Event Type</th><th>Details</th><th>Result Hash</th></tr></thead>
-    <tbody>
-      {% for ev in audit_events %}
-      <tr>
-        <td><code>{{ ev.ts }}</code></td>
-        <td>{{ ev.actor }}</td>
-        <td><span class="chip chip-neutral">{{ ev.event_type }}</span></td>
-        <td><code style="font-size:11px;">{{ ev.details_json }}</code></td>
-        <td><code>{{ ev.result_hash or '—' }}</code></td>
-      </tr>
-      {% else %}
-      <tr><td colspan="5" style="color:var(--muted)">No audit events recorded yet.</td></tr>
-      {% endfor %}
-    </tbody>
-  </table>
-</div>
-
-{% endif %}
 
 <!-- Side Drawer for Evidence Code -->
-<div id="codeDrawerBackdrop" class="drawer-backdrop" onclick="if(event.target === this) closeDrawer()">
+<div id="codeDrawerBackdrop" class="drawer-backdrop no-print" onclick="if(event.target === this) closeDrawer()">
   <div class="drawer">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
       <strong id="drawerTitle" style="font-size:15px;">Source Code</strong>
-      <button class="btn btn-sm" onclick="closeDrawer()">Close</button>
+      <button type="button" class="btn btn-sm" onclick="closeDrawer()">Close</button>
     </div>
     <div id="drawerCode" class="code-viewer" style="max-height:82vh;"></div>
+  </div>
+</div>
+
+<!-- Inline Override Warning Modal (VALID -> LIKELY_FALSE_POSITIVE) -->
+<div id="overrideConfirmModal" class="modal-backdrop no-print" role="dialog" aria-modal="true" aria-labelledby="overrideModalTitle" hidden>
+  <div class="modal-dialog">
+    <h3 id="overrideModalTitle" style="margin:0 0 8px;color:var(--valid-fg);">Confirm High-Risk Override</h3>
+    <p style="margin:0 0 14px;color:var(--text);">
+      This overrides a <strong>LIKELY_VALID_DEFECT</strong> AI recommendation to <strong>LIKELY_FALSE_POSITIVE</strong>,
+      marking a likely real defect as safe. Confirm only after verifying every reachable execution path is protected.
+    </p>
+    <div style="display:flex;justify-content:flex-end;gap:10px;">
+      <button type="button" class="btn" onclick="cancelOverrideModal()">Cancel</button>
+      <button type="button" class="btn btn-danger" onclick="confirmOverrideModal()">Confirm Override to FP</button>
+    </div>
   </div>
 </div>
 

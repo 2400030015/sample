@@ -760,6 +760,87 @@ def _detect_path_traversal(ctx: InvestigationContext, outcome: DetectionOutcome)
 # ---------------------------------------------------------------------------
 # CWE-79: Cross-Site Scripting (XSS)
 # ---------------------------------------------------------------------------
+def _split_java_args(args_text: str) -> list[str]:
+    """Split comma-separated Java call arguments respecting nested parens and quotes."""
+    inner = args_text.strip()
+    if inner.startswith("(") and inner.endswith(")"):
+        inner = inner[1:-1]
+    args: list[str] = []
+    cur: list[str] = []
+    depth = 0
+    in_str = False
+    escape = False
+    for ch in inner:
+        if escape:
+            cur.append(ch)
+            escape = False
+            continue
+        if ch == "\\" and in_str:
+            cur.append(ch)
+            escape = True
+            continue
+        if ch == '"':
+            in_str = not in_str
+            cur.append(ch)
+            continue
+        if not in_str:
+            if ch in ("(", "[", "{"):
+                depth += 1
+            elif ch in (")", "]", "}"):
+                depth = max(0, depth - 1)
+            elif ch == "," and depth == 0:
+                args.append("".join(cur).strip())
+                cur = []
+                continue
+        cur.append(ch)
+    if cur:
+        args.append("".join(cur).strip())
+    return [a for a in args if a]
+
+
+def _is_server_generated_expr(arg: str, cls_text: str) -> bool:
+    if (arg.startswith('"') and arg.endswith('"')) or re.fullmatch(r"\d+(\.\d+)?[LlFf]?", arg):
+        return True
+    if arg in ("true", "false", "null"):
+        return True
+    if re.fullmatch(r"[A-Z][A-Z0-9_]*", arg):
+        return True
+    if re.search(r"\b(FORMAT|DateTimeFormatter|UUID\.randomUUID|Instant\.now)\b", arg):
+        return True
+    if re.match(r"(\w+)\.format\(", arg):
+        fmt_var = re.match(r"(\w+)\.format\(", arg).group(1)
+        if re.search(rf"DateTimeFormatter\s+{re.escape(fmt_var)}\b", cls_text):
+            return True
+    if re.search(r"\.(id|size|count|length)\(\)$", arg):
+        return True
+    return False
+
+
+def _extract_balanced_parens(text: str, start_paren_idx: int) -> str:
+    depth = 0
+    in_str = False
+    escape = False
+    for idx in range(start_paren_idx, len(text)):
+        ch = text[idx]
+        if escape:
+            escape = False
+            continue
+        if ch == "\\" and in_str:
+            escape = True
+            continue
+        if ch == '"':
+            in_str = not in_str
+            continue
+        if not in_str:
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth == 0:
+                    return text[start_paren_idx : idx + 1]
+    return text[start_paren_idx:]
+
+
 def _detect_xss(ctx: InvestigationContext, outcome: DetectionOutcome) -> None:
     _add_scanner_flagged_evidence(ctx, outcome)
     _add_entry_evidence(ctx, outcome)
@@ -771,7 +852,7 @@ def _detect_xss(ctx: InvestigationContext, outcome: DetectionOutcome) -> None:
             if not fi:
                 continue
             if re.search(r"saniti[sz]", raw_imp, re.I) or re.search(r"markup|policy", raw_imp, re.I):
-                ln = _find_line(fi, r"sanitize|MarkupSanitizer|MarkupPolicy")
+                ln = _find_line(fi, r"saniti[sz]|policy")
                 mname = next((m.name for c in fi.classes for m in c.methods if m.start_line <= ln <= m.end_line), "<class>")
                 ev_id = outcome.next_ev_id()
                 outcome.evidence.append(
@@ -813,38 +894,71 @@ def _detect_xss(ctx: InvestigationContext, outcome: DetectionOutcome) -> None:
                         escaper_names.add(f"{c.name}.{m.name}")
                         escaper_names.add(m.name)
 
-    # Also check mapper classes (e.g. PostViewMapper) to verify whether all fields are escaped
+    # Check mapper classes (e.g. PostViewMapper) per field/argument rather than blindly trusting any escape call
+    raw_fields: list[tuple[FileIndex, MethodInfo, int, str]] = []
+    escaped_controls: list[tuple[FileIndex, MethodInfo, int, str]] = []
     mapper_escaped_all = False
     escaped_view_types: set[str] = set()
     files_to_check = [ctx.flagged_file] + [ctx.index.get_file(r.file) for r in ctx.related_files]
+
     for fi in files_to_check:
         if not fi:
             continue
         for c in fi.classes:
-            if "Mapper" in c.name or any("escape" in m.name.lower() for m in c.methods):
+            if "Mapper" in c.name or (
+                not any(esc.startswith(f"{c.name}.") for esc in escaper_names)
+                and any(m.return_type in ctx.index.classes_by_name for m in c.methods)
+            ):
                 for m in c.methods:
-                    if any(esc in m.body_text for esc in escaper_names) and not m.is_constructor:
-                        if "new " in m.body_text or "return " in m.body_text:
-                            mapper_escaped_all = True
-                            if m.return_type:
-                                escaped_view_types.add(m.return_type.split("<")[0].strip())
-                            ev_id = outcome.next_ev_id()
-                            outcome.evidence.append(
-                                EvidenceItem(
-                                    id=ev_id,
-                                    file=fi.file,
-                                    method=m.name,
-                                    lines=[m.start_line, m.end_line],
-                                    role=EvidenceRole.CONTROL_PRESENT,
-                                    construct=f"{c.name}.{m.name} applies HTML escaping",
-                                    relationship="Escapes user-controlled fields upstream before HTML rendering",
-                                    why_it_matters="All rendered user fields are neutralized before reaching the HTML StringBuilder.",
-                                    stance=EvidenceStance.SUPPORTS_FP,
-                                )
-                            )
+                    if m.is_constructor or "escape" in m.name.lower() or not any(esc in m.body_text for esc in escaper_names):
+                        continue
+                    # Track local variable assignments initialized via an escaper call
+                    var_escaped: dict[str, bool] = {}
+                    for ln in range(m.start_line, m.end_line + 1):
+                        ltxt = fi.lines[ln - 1]
+                        m_var = re.match(r"^\s*(?:final\s+)?[A-Za-z_][\w<>]*\s+(\w+)\s*=\s*(.+);", ltxt)
+                        if m_var:
+                            vname, rhs = m_var.groups()
+                            var_escaped[vname] = any(esc in rhs for esc in escaper_names)
 
-    raw_fields: list[tuple[FileIndex, MethodInfo, int, str]] = []
-    escaped_controls: list[tuple[FileIndex, MethodInfo, int, str]] = []
+                    # Inspect `new XxxView(...)` constructor calls (skip StringBuilder/utility buffers)
+                    method_raw_found = False
+                    for m_new in re.finditer(r"new\s+([A-Z]\w*)\s*\(", m.body_text):
+                        ctor_type = m_new.group(1)
+                        if ctor_type in ("StringBuilder", "StringBuffer", "ArrayList", "HashMap"):
+                            continue
+                        args_slice = _extract_balanced_parens(m.body_text, m_new.end() - 1)
+                        args = _split_java_args(args_slice)
+                        if not args:
+                            continue
+                        escaped_view_types.add(ctor_type)
+                        for arg in args:
+                            is_wrapped = any(esc in arg for esc in escaper_names)
+                            is_esc_var = var_escaped.get(arg, False)
+                            is_srv = _is_server_generated_expr(arg, fi.text)
+                            if not (is_wrapped or is_esc_var or is_srv):
+                                method_raw_found = True
+                                arg_ln = _find_line(fi, re.escape(arg), start=m.start_line, end=m.end_line)
+                                raw_fields.append((fi, m, arg_ln, arg))
+
+                    if not method_raw_found:
+                        mapper_escaped_all = True
+                        if m.return_type:
+                            escaped_view_types.add(m.return_type.split("<")[0].strip())
+                        ev_id = outcome.next_ev_id()
+                        outcome.evidence.append(
+                            EvidenceItem(
+                                id=ev_id,
+                                file=fi.file,
+                                method=m.name,
+                                lines=[m.start_line, m.end_line],
+                                role=EvidenceRole.CONTROL_PRESENT,
+                                construct=f"{c.name}.{m.name} applies HTML escaping",
+                                relationship="Escapes every user-controlled field upstream before HTML rendering",
+                                why_it_matters="All rendered user fields are neutralized before reaching the HTML StringBuilder.",
+                                stance=EvidenceStance.SUPPORTS_FP,
+                            )
+                        )
 
     for fm in ctx.flagged_methods:
         fi = ctx.index.get_file(fm.file)
@@ -879,6 +993,7 @@ def _detect_xss(ctx: InvestigationContext, outcome: DetectionOutcome) -> None:
                 raw_fields.append((fi, fm, call.line, arg))
 
     if raw_fields:
+        mapper_escaped_all = False
         for fi, m, ln, arg in raw_fields:
             ev_id = outcome.next_ev_id()
             outcome.evidence.append(
@@ -888,9 +1003,9 @@ def _detect_xss(ctx: InvestigationContext, outcome: DetectionOutcome) -> None:
                     method=m.name,
                     lines=[ln, ln],
                     role=EvidenceRole.CONTROL_INSUFFICIENT,
-                    construct=f"Unescaped field appended: {arg}",
-                    relationship="Body field is formatted without HTML escaping while other fields are escaped",
-                    why_it_matters="User-submitted HTML/script in the unescaped field executes in viewers' browsers (Stored XSS).",
+                    construct=f"Unescaped field: {arg}",
+                    relationship="User-controlled field reaches HTML rendering without HTML escaping",
+                    why_it_matters="User-submitted HTML/script in the unescaped field executes in viewers' browsers (XSS).",
                     stance=EvidenceStance.CONTRADICTS_FP,
                 )
             )
@@ -965,7 +1080,15 @@ def _detect_open_redirect(ctx: InvestigationContext, outcome: DetectionOutcome) 
         if "getUserInfo()" in txt:
             blocks_userinfo = True
 
-        # Detect flaws: startsWith("/") without blocking "//", or lower.contains(DOMAIN)
+        # Extract any domain literal present in snapshot for dynamic examples
+        domain_sample = "trusted.example"
+        for dfi in ctx.index.files.values():
+            m_dom = re.search(r'"([a-z0-9-]+(?:\.[a-z0-9-]+)+)"', dfi.text, re.I)
+            if m_dom and not m_dom.group(1).startswith("http"):
+                domain_sample = m_dom.group(1)
+                break
+
+        # Detect flaws: startsWith("/") without blocking "//", endsWith(...), substring contains(...), or startsWith("https://domain...")
         if re.search(r'startsWith\("/"\)', txt) and '"//"' not in txt:
             has_substring_or_prefix_flaw = True
             ln = _find_line(rf, r'startsWith\("/"\)')
@@ -984,7 +1107,43 @@ def _detect_open_redirect(ctx: InvestigationContext, outcome: DetectionOutcome) 
                     stance=EvidenceStance.CONTRADICTS_FP,
                 )
             )
-        if re.search(r"\.contains\([^)]*(DOMAIN|HOST|PARTNER)", txt, re.I) and "new URI(" not in txt:
+        if re.search(r"\.endsWith\(", txt) and ("getHost" in txt or "URI" in txt or "redirect" in txt.lower() or "returnUrl" in txt or "next" in txt):
+            has_substring_or_prefix_flaw = True
+            ln = _find_line(rf, r"\.endsWith\(")
+            mname = next((m.name for c in rf.classes for m in c.methods if m.start_line <= ln <= m.end_line), "<class>")
+            ev_id = outcome.next_ev_id()
+            outcome.evidence.append(
+                EvidenceItem(
+                    id=ev_id,
+                    file=rf.file,
+                    method=mname,
+                    lines=[ln, ln],
+                    role=EvidenceRole.CONTROL_INSUFFICIENT,
+                    construct=rf.lines[ln - 1].strip(),
+                    relationship="Uses suffix .endsWith() host matching instead of exact host allowlist membership",
+                    why_it_matters=f"Attacker-controlled domains such as 'attacker-{domain_sample}' bypass suffix checks.",
+                    stance=EvidenceStance.CONTRADICTS_FP,
+                )
+            )
+        if re.search(r'\.startsWith\(\s*"https?://[^"]+"', txt, re.I):
+            has_substring_or_prefix_flaw = True
+            ln = _find_line(rf, r'\.startsWith\(\s*"https?://[^"]+"')
+            mname = next((m.name for c in rf.classes for m in c.methods if m.start_line <= ln <= m.end_line), "<class>")
+            ev_id = outcome.next_ev_id()
+            outcome.evidence.append(
+                EvidenceItem(
+                    id=ev_id,
+                    file=rf.file,
+                    method=mname,
+                    lines=[ln, ln],
+                    role=EvidenceRole.CONTROL_INSUFFICIENT,
+                    construct=rf.lines[ln - 1].strip(),
+                    relationship="Uses prefix .startsWith() URL matching instead of parsed URI exact host verification",
+                    why_it_matters=f"Domains like 'https://{domain_sample}.evil.example' satisfy prefix checks.",
+                    stance=EvidenceStance.CONTRADICTS_FP,
+                )
+            )
+        if re.search(r"\.contains\([^)]*(DOMAIN|HOST|PARTNER)", txt, re.I) and not re.search(r"allowed\w*\.contains\(", txt, re.I):
             has_substring_or_prefix_flaw = True
             ln = _find_line(rf, r"\.contains\(")
             mname = next((m.name for c in rf.classes for m in c.methods if m.start_line <= ln <= m.end_line), "<class>")
@@ -998,7 +1157,7 @@ def _detect_open_redirect(ctx: InvestigationContext, outcome: DetectionOutcome) 
                     role=EvidenceRole.CONTROL_INSUFFICIENT,
                     construct=rf.lines[ln - 1].strip(),
                     relationship="Performs substring .contains() check instead of parsed URI exact host matching",
-                    why_it_matters="Domains like 'https://partner.example.invalid.evil.example' satisfy substring containment.",
+                    why_it_matters=f"Domains like 'https://{domain_sample}.evil.example' satisfy substring containment.",
                     stance=EvidenceStance.CONTRADICTS_FP,
                 )
             )
@@ -1058,8 +1217,12 @@ def _detect_open_redirect(ctx: InvestigationContext, outcome: DetectionOutcome) 
 # CWE-306: Missing Authentication
 # ---------------------------------------------------------------------------
 def _url_pattern_matches(pattern: str, endpoint: str) -> bool:
+    if pattern in ("/*", "/**"):
+        return True
     pat = pattern.rstrip("*").rstrip("/")
-    return endpoint.startswith(pat)
+    if not pat:
+        return True
+    return endpoint == pat or endpoint.startswith(pat + "/")
 
 
 def _detect_missing_auth(ctx: InvestigationContext, outcome: DetectionOutcome) -> None:
@@ -1071,6 +1234,7 @@ def _detect_missing_auth(ctx: InvestigationContext, outcome: DetectionOutcome) -
     # Check @ConditionalOnProperty security configs
     cond_chains: list[tuple[FileIndex, ClassInfo, str, str]] = []  # (fi, cls, prop_args, chain_mode)
     uncond_filter_regs: list[tuple[FileIndex, MethodInfo, str]] = []
+    mismatched_filter_regs: list[tuple[FileIndex, MethodInfo, str]] = []
     uncond_auth_chains: list[tuple[FileIndex, ClassInfo, MethodInfo]] = []
     uncond_permit_all = False
 
@@ -1087,13 +1251,22 @@ def _detect_missing_auth(ctx: InvestigationContext, outcome: DetectionOutcome) -
             elif "SecurityFilterChain" in fi.text and not cond_ann and re.search(r"\.(hasRole|hasAnyRole|authenticated|x509)\(", fi.text):
                 chain_m = next((m for m in cls.methods if "SecurityFilterChain" in m.return_type), None)
                 if chain_m:
-                    uncond_auth_chains.append((fi, cls, chain_m))
+                    matchers = re.findall(r'(?:securityMatcher|requestMatchers)\("([^"]+)"\)', fi.text)
+                    covers = (
+                        not endpoints
+                        or (not matchers and "anyRequest()" in fi.text)
+                        or any(_url_pattern_matches(mp, ep) for mp in matchers for ep in endpoints)
+                    )
+                    if covers:
+                        uncond_auth_chains.append((fi, cls, chain_m))
 
             for m in cls.methods:
                 if "FilterRegistrationBean" in m.return_type or "FilterRegistrationBean" in m.body_text:
                     for pat in re.findall(r'addUrlPatterns\("([^"]+)"\)', m.body_text):
-                        if any(_url_pattern_matches(pat, ep) for ep in endpoints) or not endpoints:
+                        if not endpoints or any(_url_pattern_matches(pat, ep) for ep in endpoints):
                             uncond_filter_regs.append((fi, m, pat))
+                        else:
+                            mismatched_filter_regs.append((fi, m, pat))
 
     if len(cond_chains) >= 2 or (cond_chains and any(mode == "permitAll" for _, _, _, mode in cond_chains)):
         ev_ids: list[str] = []
@@ -1242,6 +1415,52 @@ def _detect_missing_auth(ctx: InvestigationContext, outcome: DetectionOutcome) -
                 matched=False,
                 contradicting=["CD-UNGUARDED-PATH"],
                 summary="SecurityFilterChain permits unauthenticated access to the flagged endpoint.",
+            )
+        )
+        return
+
+    # If filters/security config exist (or none cover the endpoint route), mark CONTROL_MISSING -> LIKELY_VALID_DEFECT
+    if mismatched_filter_regs or endpoints:
+        for fi, m, pat in mismatched_filter_regs:
+            ln = _find_line(fi, r"addUrlPatterns", start=m.start_line, end=m.end_line)
+            ev_id = outcome.next_ev_id()
+            outcome.evidence.append(
+                EvidenceItem(
+                    id=ev_id,
+                    file=fi.file,
+                    method=m.name,
+                    lines=[ln, ln],
+                    role=EvidenceRole.CONTROL_MISSING,
+                    construct=fi.lines[ln - 1].strip(),
+                    relationship=f"Filter pattern '{pat}' does not match flagged endpoint route(s) {', '.join(endpoints) or '<unknown>'}",
+                    why_it_matters="Requests to the flagged endpoint bypass the authentication filter completely.",
+                    stance=EvidenceStance.CONTRADICTS_FP,
+                )
+            )
+        if not mismatched_filter_regs and ctx.flagged_methods:
+            fm = ctx.flagged_methods[0]
+            ev_id = outcome.next_ev_id()
+            outcome.evidence.append(
+                EvidenceItem(
+                    id=ev_id,
+                    file=fm.file,
+                    method=fm.name,
+                    lines=[fm.start_line, fm.end_line],
+                    role=EvidenceRole.CONTROL_MISSING,
+                    construct=f"Unprotected endpoint {fm.fqn}",
+                    relationship="No authentication filter or SecurityFilterChain covers the endpoint route",
+                    why_it_matters="Endpoint is reachable without authentication.",
+                    stance=EvidenceStance.CONTRADICTS_FP,
+                )
+            )
+        outcome.contradictions.append("CD-UNGUARDED-PATH")
+        outcome.rule_results.append(
+            RuleResult(
+                rule_id="FPR-AUTHN-01",
+                family="upstream_authentication_boundary",
+                matched=False,
+                contradicting=["CD-UNGUARDED-PATH"],
+                summary="No servlet filter or SecurityFilterChain covers the flagged endpoint route.",
             )
         )
 
@@ -1398,14 +1617,52 @@ def _detect_log_exposure(ctx: InvestigationContext, outcome: DetectionOutcome) -
                     )
 
     # Inspect classes of objects passed to log.* in flagged method
+    sensitive_field_re = re.compile(r"card|pan|cvv|password|secret|token|ssn|email|iban|account", re.I)
+    mask_call_re = re.compile(r"(mask|redact)", re.I)
+    raw_field_in_tostring = False
+
     if ctx.flagged_methods:
         fm = ctx.flagged_methods[0]
         logged_types = {p.param_type for p in fm.params if p.param_type in ctx.index.classes_by_name}
+        masker_class_files: set[str] = set()
         for tname in logged_types:
             tcls = ctx.index.classes_by_name[tname]
+            tfi = ctx.index.get_file(tcls.file)
+            sens_fields = [f.name for f in tcls.fields if sensitive_field_re.search(f.name)]
             tostrings = [m for m in tcls.methods if m.name == "toString"]
             for ts in tostrings:
-                if re.search(r"mask|redact|\*\*\*", ts.body_text, re.I):
+                mask_calls = [c for c in ts.calls if mask_call_re.search(c.method_name)]
+                masker_refs = sorted({f"{c.receiver}.{c.method_name}" if c.receiver else c.method_name for c in mask_calls})
+                for c in mask_calls:
+                    if c.receiver and c.receiver in ctx.index.classes_by_name:
+                        masker_class_files.add(ctx.index.classes_by_name[c.receiver].file)
+
+                # Strip mask/redact calls from body_text to see if any sensitive field is emitted raw
+                stripped_body = ts.body_text
+                for mc in mask_calls:
+                    stripped_body = stripped_body.replace(mc.full_text, " ")
+
+                unmasked_fields = [sf for sf in sens_fields if re.search(rf"\b{re.escape(sf)}\b", stripped_body)]
+                if unmasked_fields:
+                    raw_field_in_tostring = True
+                    for uf in unmasked_fields:
+                        ln = _find_line(tfi, rf"\b{re.escape(uf)}\b", start=ts.start_line, end=ts.end_line) if tfi else ts.start_line
+                        line_txt = tfi.lines[ln - 1].strip() if tfi and 1 <= ln <= len(tfi.lines) else uf
+                        ev_id = outcome.next_ev_id()
+                        outcome.evidence.append(
+                            EvidenceItem(
+                                id=ev_id,
+                                file=ts.file,
+                                method=ts.name,
+                                lines=[ln, ln],
+                                role=EvidenceRole.CONTROL_INSUFFICIENT,
+                                construct=f"Unmasked field '{uf}' in `{line_txt}`",
+                                relationship=f"Sensitive field '{uf}' is concatenated directly inside {tcls.name}.toString() without masking",
+                                why_it_matters="Sensitive fields emitted unmasked in toString() leak into application logs.",
+                                stance=EvidenceStance.CONTRADICTS_FP,
+                            )
+                        )
+                elif mask_calls and sens_fields:
                     masked_tostring = True
                     ev_id = outcome.next_ev_id()
                     outcome.evidence.append(
@@ -1415,35 +1672,37 @@ def _detect_log_exposure(ctx: InvestigationContext, outcome: DetectionOutcome) -
                             method=ts.name,
                             lines=[ts.start_line, ts.end_line],
                             role=EvidenceRole.CONTROL_PRESENT,
-                            construct="toString() masks sensitive fields via SensitiveDataMasker",
+                            construct=f"toString() invokes {', '.join(masker_refs)}",
                             relationship="SLF4J placeholder '{}' renders the logged object via its toString() override",
-                            why_it_matters="Card numbers and emails are masked before log output.",
+                            why_it_matters="All referenced sensitive fields are masked prior to log emission.",
                             stance=EvidenceStance.SUPPORTS_FP,
                         )
                     )
                     ev_ids.append(ev_id)
 
-        # Also cite masker implementation
-        for fi in ctx.index.files.values():
-            if "maskCardNumber" in fi.text or "Masker" in fi.file:
+        # Cite masker helper implementations discovered from toString() calls
+        for mf in sorted(masker_class_files):
+            fi = ctx.index.get_file(mf)
+            if fi and fi.classes:
                 cls = fi.classes[0]
+                mask_m = next((m for m in cls.methods if mask_call_re.search(m.name)), None)
                 ev_id = outcome.next_ev_id()
                 outcome.evidence.append(
                     EvidenceItem(
                         id=ev_id,
                         file=fi.file,
-                        method=cls.methods[0].name if cls.methods else "<class>",
+                        method=mask_m.name if mask_m else "<class>",
                         lines=[cls.start_line, cls.end_line],
                         role=EvidenceRole.CONTROL_PRESENT,
-                        construct=f"{cls.name} masking helpers",
-                        relationship="Masks PAN digits and email local parts",
+                        construct=f"{cls.name} masking methods",
+                        relationship="Implements masking transformations invoked by toString()",
                         why_it_matters="Ensures sensitive fields cannot appear in plain text via toString().",
                         stance=EvidenceStance.SUPPORTS_FP,
                     )
                 )
                 ev_ids.append(ev_id)
 
-    if raw_getter_logged or not masked_tostring:
+    if raw_getter_logged or raw_field_in_tostring or not masked_tostring:
         outcome.contradictions.append("CD-RAW-FIELD")
         outcome.rule_results.append(
             RuleResult(

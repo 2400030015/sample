@@ -34,12 +34,13 @@ See [`artifacts/arch/architecture.png`](artifacts/arch/architecture.png) and [`a
 TriageLens separates a deterministic, offline-capable investigation core (`ingest`, `context`, `snapshot`, `index`, `investigate`, `detectors`, `rules`, `verify`, `history`, `scoring`, `classify`) from an optional edge LLM narrator (`llm/`, disabled by default and gated by the citation verifier), backed by SQLite persistence (`storage/`, `audit/`, `review/`, `report/`) and a zero-CDN server-rendered FastAPI + Jinja2 web UI (`web/`).
 
 - **Specs & Reports:** [`artifacts/specs/rule_catalogue.md`](artifacts/specs/rule_catalogue.md), [`artifacts/specs/scoring_spec.md`](artifacts/specs/scoring_spec.md), [`artifacts/specs/evaluation_report.md`](artifacts/specs/evaluation_report.md), [`artifacts/specs/responsible_ai_note.md`](artifacts/specs/responsible_ai_note.md), [`artifacts/specs/writeup_2pages.md`](artifacts/specs/writeup_2pages.md), [`artifacts/specs/dependencies.md`](artifacts/specs/dependencies.md).
+- **Regression & Evaluation:** Verified continuously against the 12 team regression variants ([`code/data/variants/`](code/data/variants/)), 8 unseen vulnerability-injection mutations ([`code/data/mutations/`](code/data/mutations/)), and the reproducible metrics runner [`code/scripts/eval_metrics.py`](code/scripts/eval_metrics.py).
 
 ## How to run
 ```bash
 # Clone
 git clone <this-repo-url>
-cd codeiton26-uc07-t33-main
+cd <official-repo-folder>
 
 # Build & run with Docker (recommended)
 docker build -t triagelens .
@@ -49,10 +50,18 @@ docker run --rm --env-file .env.example -p 8080:8080 triagelens
 # Run offline tests inside the Docker image
 docker run --rm --network=none triagelens python -m pytest
 
-# Or run tests locally
+# Run without Docker
 cd code
 pip install -r requirements.txt
+# Linux/macOS
+PYTHONPATH=src uvicorn triagelens.main:app --host 0.0.0.0 --port 8080
+# Windows PowerShell
+$env:PYTHONPATH="src"; uvicorn triagelens.main:app --host 0.0.0.0 --port 8080
+
+# Run tests & evaluation metrics locally
+cd code
 pytest
+python scripts/eval_metrics.py
 ```
 
 ## Tech stack

@@ -16,11 +16,14 @@
       <a href="/" class="{% if active_nav == 'dashboard' %}active{% endif %}">Findings Dashboard</a>
       <a href="/upload" class="{% if active_nav == 'upload' %}active{% endif %}">Upload &amp; Context</a>
       <a href="/docs" target="_blank">OpenAPI Docs</a>
+      <button id="demoModeBtn" type="button" class="btn btn-sm btn-demo" onclick="startDemoMode()" title="Guided 3-case demo: Likely FP, Likely Valid, Needs Manual Review">Demo Mode</button>
     </nav>
   </header>
+  <div id="demoTourBar" class="demo-bar no-print" hidden></div>
   <main class="container">
     {% block content %}{% endblock %}
   </main>
+  <div id="toastContainer" class="toast-container no-print" aria-live="polite"></div>
   <script src="/static/app.js"></script>
 </body>
 </html>
